@@ -24,6 +24,9 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
       - name: Install Android SDK tools
         run: sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
       - name: Build and verify signed APK
