@@ -56,6 +56,8 @@ import io.github.openvcam.store.FramingRepository
 import io.github.openvcam.ui.components.AspectRatioBar
 import io.github.openvcam.ui.components.FramingPreviewCanvas
 import io.github.openvcam.ui.components.FramingSliders
+import io.github.openvcam.ui.components.MediaLibraryStrip
+import io.github.openvcam.ui.components.QuickPresetsCard
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,6 +65,9 @@ fun FramingScreen() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val state by FramingRepository.state.collectAsState()
+    val library by FramingRepository.library.collectAsState()
+    val presets by FramingRepository.presets.collectAsState()
+    val activePresetSlot by FramingRepository.activePresetSlot.collectAsState()
     val xposedConnected by FramingRepository.xposedServiceConnected.collectAsState()
     val activeStreams by FrameStreamHost.activeStreamCount.collectAsState()
     val overlayRunning by FloatingControlService.isRunning.collectAsState()
@@ -316,6 +321,25 @@ fun FramingScreen() {
                     }
                 }
             }
+
+            // Quick Presets (P1-P4)
+            QuickPresetsCard(
+                presets = presets,
+                activeSlot = activePresetSlot,
+                hasImage = activeBitmap != null,
+                onApply = { slot -> FramingRepository.applyPreset(context, slot) },
+                onSave = { slot -> FramingRepository.savePreset(slot) },
+                onClear = { slot -> FramingRepository.clearPreset(slot) }
+            )
+
+            // Media Library
+            MediaLibraryStrip(
+                items = library,
+                activePath = state.imagePath,
+                onSelect = { id -> FramingRepository.selectMediaItem(context, id) },
+                onDelete = { id -> FramingRepository.deleteMediaItem(context, id) },
+                onAddNew = launchPicker
+            )
 
             Spacer(Modifier.height(16.dp))
         }

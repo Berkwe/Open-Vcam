@@ -12,13 +12,16 @@ import androidx.exifinterface.media.ExifInterface
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import io.github.openvcam.model.AspectRatioPreset
+import io.github.openvcam.model.FramingPreset
 import io.github.openvcam.model.FramingState
+import io.github.openvcam.model.MediaItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.util.UUID
 
 object FramingRepository {
     private const val TAG = "OpenVCam-Repo"
@@ -35,10 +38,22 @@ object FramingRepository {
     const val KEY_VERTICAL = "vertical"
     const val KEY_ROTATION = "rotation"
     const val KEY_MIRROR = "mirror"
+    private const val KEY_LIBRARY_JSON = "library_json"
+    private const val KEY_PRESETS_JSON = "presets_json"
+    private const val LIBRARY_DIR_NAME = "library"
     private const val MAX_DECODE_DIM = 2048
 
     private val _state = MutableStateFlow(FramingState())
     val state: StateFlow<FramingState> = _state.asStateFlow()
+
+    private val _library = MutableStateFlow<List<MediaItem>>(emptyList())
+    val library: StateFlow<List<MediaItem>> = _library.asStateFlow()
+
+    private val _presets = MutableStateFlow<Map<Int, FramingPreset>>(emptyMap())
+    val presets: StateFlow<Map<Int, FramingPreset>> = _presets.asStateFlow()
+
+    private val _activePresetSlot = MutableStateFlow<Int?>(null)
+    val activePresetSlot: StateFlow<Int?> = _activePresetSlot.asStateFlow()
 
     private val _xposedActive = MutableStateFlow(false)
     val xposedServiceConnected: StateFlow<Boolean> = _xposedActive.asStateFlow()
@@ -67,10 +82,36 @@ object FramingRepository {
             val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val savedPath = prefs.getString(KEY_IMAGE_PATH, null)
             val validPath = savedPath?.takeIf { File(it).isFile }
+
+            val loadedLib = MediaItem.listFromJsonString(prefs.getString(KEY_LIBRARY_JSON, null))
+                .filter { File(it.filePath).isFile }
+                .toMutableList()
+
+            // Migrate legacy active_source.png into library if not yet tracked
+            if (validPath != null && loadedLib.none { it.filePath == validPath }) {
+                loadedLib.add(
+                    0,
+                    MediaItem(
+                        id = UUID.randomUUID().toString(),
+                        name = "Image 1",
+                        filePath = validPath,
+                        addedAt = File(validPath).lastModified()
+                    )
+                )
+            }
+            _library.value = loadedLib
+
+            val loadedPresets = FramingPreset.mapFromJsonString(prefs.getString(KEY_PRESETS_JSON, null))
+                .filterValues { it.imagePath == null || File(it.imagePath).isFile }
+            _presets.value = loadedPresets
+
             val loaded = FramingState(
                 enabled = prefs.getBoolean(KEY_ENABLED, true),
-                imagePath = validPath,
-                imageVersion = if (validPath != null) File(validPath).lastModified() else 0L,
+                imagePath = validPath ?: loadedLib.firstOrNull()?.filePath,
+                imageVersion = prefs.getLong(
+                    KEY_IMAGE_VERSION,
+                    if (validPath != null) File(validPath).lastModified() else 0L
+                ),
                 aspectRatio = AspectRatioPreset.fromName(prefs.getString(KEY_ASPECT, null)),
                 zoom = prefs.getFloat(KEY_ZOOM, 1.0f),
                 horizontal = prefs.getFloat(KEY_HORIZONTAL, 0.0f),
@@ -79,9 +120,10 @@ object FramingRepository {
                 mirror = prefs.getBoolean(KEY_MIRROR, false)
             ).clamped()
             _state.value = loaded
-            if (validPath != null) {
-                loadBitmapInternal(validPath, loaded.imageVersion)
+            if (loaded.imagePath != null) {
+                loadBitmapInternal(loaded.imagePath, loaded.imageVersion)
             }
+            persistLibraryAndPresets()
             registerXposedService()
             initialized = true
         }
@@ -108,9 +150,12 @@ object FramingRepository {
         }
     }
 
-    fun update(transform: (FramingState) -> FramingState) {
+    fun update(clearPresetHighlight: Boolean = true, transform: (FramingState) -> FramingState) {
         val next = transform(_state.value).clamped()
         if (next == _state.value) return
+        if (clearPresetHighlight) {
+            _activePresetSlot.value = null
+        }
         _state.value = next
         persist(next)
         xposedService?.let { writeRemotePrefs(it, next) }
@@ -132,8 +177,11 @@ object FramingRepository {
         ensureInitialized(context)
         val app = context.applicationContext
         val decoded = decodeOrientedBitmap(app, uri) ?: return false
-        val targetFile = File(app.filesDir, REMOTE_IMAGE_NAME)
-        val tmpFile = File(app.filesDir, "$REMOTE_IMAGE_NAME.tmp")
+
+        val libDir = File(app.filesDir, LIBRARY_DIR_NAME).apply { mkdirs() }
+        val id = UUID.randomUUID().toString()
+        val targetFile = File(libDir, "$id.png")
+        val tmpFile = File(libDir, "$id.png.tmp")
         FileOutputStream(tmpFile).use { out ->
             decoded.compress(Bitmap.CompressFormat.PNG, 100, out)
         }
@@ -141,6 +189,16 @@ object FramingRepository {
             tmpFile.copyTo(targetFile, overwrite = true)
             tmpFile.delete()
         }
+
+        val item = MediaItem(
+            id = id,
+            name = "Image ${_library.value.size + 1}",
+            filePath = targetFile.absolutePath,
+            addedAt = System.currentTimeMillis()
+        )
+        _library.value = listOf(item) + _library.value
+        persistLibraryAndPresets()
+
         val version = System.currentTimeMillis()
         synchronized(this) {
             cachedBitmap = decoded
@@ -154,6 +212,121 @@ object FramingRepository {
                 zoom = 1.0f,
                 horizontal = 0.0f,
                 vertical = 0.0f
+            )
+        }
+        return true
+    }
+
+    fun selectMediaItem(context: Context, itemId: String): Boolean {
+        ensureInitialized(context)
+        val item = _library.value.firstOrNull { it.id == itemId } ?: return false
+        return switchActiveImageFile(File(item.filePath))
+    }
+
+    fun deleteMediaItem(context: Context, itemId: String) {
+        ensureInitialized(context)
+        val existing = _library.value.firstOrNull { it.id == itemId } ?: return
+        val remaining = _library.value.filterNot { it.id == itemId }
+        _library.value = remaining
+
+        // Clear any presets pointing to this file
+        val updatedPresets = _presets.value.filterValues { it.imagePath != existing.filePath }
+        _presets.value = updatedPresets
+        persistLibraryAndPresets()
+
+        runCatching { File(existing.filePath).delete() }
+
+        if (_state.value.imagePath == existing.filePath) {
+            val fallback = remaining.firstOrNull()
+            if (fallback != null) {
+                switchActiveImageFile(File(fallback.filePath))
+            } else {
+                synchronized(this) {
+                    cachedBitmap = null
+                    cachedVersion = -1L
+                }
+                update { it.copy(imagePath = null, imageVersion = 0L) }
+            }
+        }
+    }
+
+    fun savePreset(slot: Int) {
+        if (slot !in 1..4) return
+        val st = _state.value
+        val preset = FramingPreset(
+            slot = slot,
+            imagePath = st.imagePath,
+            aspectRatio = st.aspectRatio,
+            zoom = st.zoom,
+            horizontal = st.horizontal,
+            vertical = st.vertical,
+            rotationDegrees = st.rotationDegrees,
+            mirror = st.mirror
+        )
+        val nextMap = _presets.value.toMutableMap()
+        nextMap[slot] = preset
+        _presets.value = nextMap
+        _activePresetSlot.value = slot
+        persistLibraryAndPresets()
+    }
+
+    fun applyPreset(context: Context, slot: Int): Boolean {
+        ensureInitialized(context)
+        val preset = _presets.value[slot] ?: return false
+        val presetFile = preset.imagePath?.let { File(it) }?.takeIf { it.isFile }
+        val currentPath = _state.value.imagePath
+        var newVersion = _state.value.imageVersion
+
+        if (presetFile != null && presetFile.absolutePath != currentPath) {
+            val decoded = BitmapFactory.decodeFile(presetFile.absolutePath) ?: return false
+            newVersion = System.currentTimeMillis()
+            synchronized(this) {
+                cachedBitmap = decoded
+                cachedVersion = newVersion
+            }
+            xposedService?.let { syncImageFileToRemote(it, presetFile) }
+        }
+
+        _activePresetSlot.value = slot
+        update(clearPresetHighlight = false) {
+            it.copy(
+                imagePath = presetFile?.absolutePath ?: it.imagePath,
+                imageVersion = newVersion,
+                aspectRatio = preset.aspectRatio,
+                zoom = preset.zoom,
+                horizontal = preset.horizontal,
+                vertical = preset.vertical,
+                rotationDegrees = preset.rotationDegrees,
+                mirror = preset.mirror
+            )
+        }
+        return true
+    }
+
+    fun clearPreset(slot: Int) {
+        if (slot !in 1..4) return
+        val nextMap = _presets.value.toMutableMap()
+        nextMap.remove(slot)
+        _presets.value = nextMap
+        if (_activePresetSlot.value == slot) {
+            _activePresetSlot.value = null
+        }
+        persistLibraryAndPresets()
+    }
+
+    private fun switchActiveImageFile(file: File): Boolean {
+        if (!file.isFile) return false
+        val decoded = BitmapFactory.decodeFile(file.absolutePath) ?: return false
+        val version = System.currentTimeMillis()
+        synchronized(this) {
+            cachedBitmap = decoded
+            cachedVersion = version
+        }
+        xposedService?.let { syncImageFileToRemote(it, file) }
+        update {
+            it.copy(
+                imagePath = file.absolutePath,
+                imageVersion = version
             )
         }
         return true
@@ -287,6 +460,14 @@ object FramingRepository {
             .putFloat(KEY_VERTICAL, state.vertical)
             .putInt(KEY_ROTATION, state.rotationDegrees)
             .putBoolean(KEY_MIRROR, state.mirror)
+            .apply()
+    }
+
+    private fun persistLibraryAndPresets() {
+        val app = appContext ?: return
+        app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_LIBRARY_JSON, MediaItem.listToJsonString(_library.value))
+            .putString(KEY_PRESETS_JSON, FramingPreset.mapToJsonString(_presets.value))
             .apply()
     }
 }

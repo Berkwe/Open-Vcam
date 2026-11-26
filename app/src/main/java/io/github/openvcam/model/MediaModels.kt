@@ -1,0 +1,102 @@
+package io.github.openvcam.model
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class MediaItem(
+    val id: String,
+    val name: String,
+    val filePath: String,
+    val addedAt: Long
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("name", name)
+        .put("filePath", filePath)
+        .put("addedAt", addedAt)
+
+    companion object {
+        fun fromJson(obj: JSONObject): MediaItem? {
+            val id = obj.optString("id", "").ifEmpty { return null }
+            val path = obj.optString("filePath", "").ifEmpty { return null }
+            val name = obj.optString("name", "Image")
+            val addedAt = obj.optLong("addedAt", 0L)
+            return MediaItem(id = id, name = name, filePath = path, addedAt = addedAt)
+        }
+
+        fun listToJsonString(items: List<MediaItem>): String {
+            val arr = JSONArray()
+            items.forEach { arr.put(it.toJson()) }
+            return arr.toString()
+        }
+
+        fun listFromJsonString(raw: String?): List<MediaItem> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return runCatching {
+                val arr = JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        fromJson(arr.getJSONObject(i))?.let { add(it) }
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
+}
+
+data class FramingPreset(
+    val slot: Int,
+    val imagePath: String?,
+    val aspectRatio: AspectRatioPreset,
+    val zoom: Float,
+    val horizontal: Float,
+    val vertical: Float,
+    val rotationDegrees: Int,
+    val mirror: Boolean
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("slot", slot)
+        .put("imagePath", imagePath ?: "")
+        .put("aspect", aspectRatio.name)
+        .put("zoom", zoom.toDouble())
+        .put("horizontal", horizontal.toDouble())
+        .put("vertical", vertical.toDouble())
+        .put("rotation", rotationDegrees)
+        .put("mirror", mirror)
+
+    companion object {
+        fun fromJson(obj: JSONObject): FramingPreset? {
+            val slot = obj.optInt("slot", 0)
+            if (slot !in 1..4) return null
+            val path = obj.optString("imagePath", "").ifEmpty { null }
+            return FramingPreset(
+                slot = slot,
+                imagePath = path,
+                aspectRatio = AspectRatioPreset.fromName(obj.optString("aspect", null)),
+                zoom = obj.optDouble("zoom", 1.0).toFloat(),
+                horizontal = obj.optDouble("horizontal", 0.0).toFloat(),
+                vertical = obj.optDouble("vertical", 0.0).toFloat(),
+                rotationDegrees = obj.optInt("rotation", 0),
+                mirror = obj.optBoolean("mirror", false)
+            )
+        }
+
+        fun mapToJsonString(map: Map<Int, FramingPreset>): String {
+            val arr = JSONArray()
+            map.values.sortedBy { it.slot }.forEach { arr.put(it.toJson()) }
+            return arr.toString()
+        }
+
+        fun mapFromJsonString(raw: String?): Map<Int, FramingPreset> {
+            if (raw.isNullOrBlank()) return emptyMap()
+            return runCatching {
+                val arr = JSONArray(raw)
+                val out = LinkedHashMap<Int, FramingPreset>()
+                for (i in 0 until arr.length()) {
+                    fromJson(arr.getJSONObject(i))?.let { out[it.slot] = it }
+                }
+                out
+            }.getOrDefault(emptyMap())
+        }
+    }
+}

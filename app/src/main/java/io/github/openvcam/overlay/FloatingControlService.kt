@@ -57,6 +57,7 @@ class FloatingControlService : Service() {
     private var toggleButton: TextView? = null
     private var statusText: TextView? = null
     private var alphaButton: TextView? = null
+    private val presetButtons = mutableMapOf<Int, TextView>()
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -197,6 +198,16 @@ class FloatingControlService : Service() {
                 updateUiFromState(st)
             }
         }
+        serviceScope.launch {
+            FramingRepository.presets.collect {
+                updatePresetButtons()
+            }
+        }
+        serviceScope.launch {
+            FramingRepository.activePresetSlot.collect {
+                updatePresetButtons()
+            }
+        }
         return true
     }
 
@@ -332,6 +343,44 @@ class FloatingControlService : Service() {
         })
 
         panel.addView(grid)
+
+        // Preset row: P1..P4 (tap to apply, long-press to save current)
+        val presetRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(4)
+            }
+        }
+        presetButtons.clear()
+        for (slot in 1..4) {
+            val pBtn = TextView(this).apply {
+                text = "P$slot"
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = Typeface.DEFAULT_BOLD
+                layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+                    if (slot > 1) marginStart = dp(4)
+                }
+                setOnClickListener {
+                    if (FramingRepository.presets.value.containsKey(slot)) {
+                        FramingRepository.applyPreset(this@FloatingControlService, slot)
+                    } else {
+                        FramingRepository.savePreset(slot)
+                    }
+                }
+                setOnLongClickListener {
+                    FramingRepository.savePreset(slot)
+                    true
+                }
+            }
+            presetButtons[slot] = pBtn
+            presetRow.addView(pBtn)
+        }
+        panel.addView(presetRow)
+        updatePresetButtons()
 
         // Footer: Open app button
         val openAppBtn = TextView(this).apply {
@@ -511,6 +560,32 @@ class FloatingControlService : Service() {
     private fun updateAlphaLabel() {
         val pct = (alphaLevels[alphaIndex] * 100f).roundToInt()
         alphaButton?.contentDescription = "Opacity $pct%"
+    }
+
+    private fun updatePresetButtons() {
+        val saved = FramingRepository.presets.value
+        val activeSlot = FramingRepository.activePresetSlot.value
+        for ((slot, btn) in presetButtons) {
+            val hasData = saved.containsKey(slot)
+            val isActive = activeSlot == slot
+            btn.setTextColor(
+                when {
+                    isActive -> Color.WHITE
+                    hasData -> 0xFFE2E8F0.toInt()
+                    else -> 0xFF64748B.toInt()
+                }
+            )
+            btn.background = GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setColor(
+                    when {
+                        isActive -> 0xFF0284C7.toInt()
+                        hasData -> 0xFF334155.toInt()
+                        else -> 0xFF1E293B.toInt()
+                    }
+                )
+            }
+        }
     }
 
     private fun dp(value: Int): Int =
