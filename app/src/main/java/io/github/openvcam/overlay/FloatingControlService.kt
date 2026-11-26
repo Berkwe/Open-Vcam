@@ -9,6 +9,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -28,6 +29,8 @@ import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import io.github.openvcam.R
 import io.github.openvcam.model.FramingState
 import io.github.openvcam.model.MediaType
@@ -45,13 +48,27 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Draggable, collapsible floating control bubble & panel that stays above
- * target camera / QR apps using [WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE].
+ * Material You (Monet) themed draggable & collapsible floating control bubble
+ * and translucent panel running above camera/QR apps with [WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE].
  */
 class FloatingControlService : Service() {
 
+    private data class MonetPalette(
+        val surfaceBg: Int,
+        val buttonBg: Int,
+        val buttonActiveBg: Int,
+        val primary: Int,
+        val onPrimary: Int,
+        val onSurface: Int,
+        val onSurfaceMuted: Int,
+        val outline: Int,
+        val inactiveBg: Int
+    )
+
     private lateinit var windowManager: WindowManager
     private lateinit var layoutParams: WindowManager.LayoutParams
+    private lateinit var palette: MonetPalette
+
     private var rootContainer: FrameLayout? = null
     private var bubbleView: TextView? = null
     private var panelView: LinearLayout? = null
@@ -69,7 +86,7 @@ class FloatingControlService : Service() {
 
     private var expanded = false
     private var alphaIndex = 0
-    private val alphaLevels = floatArrayOf(0.95f, 0.72f, 0.48f)
+    private val alphaLevels = floatArrayOf(0.96f, 0.74f, 0.50f)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -77,6 +94,7 @@ class FloatingControlService : Service() {
         super.onCreate()
         FramingRepository.ensureInitialized(this)
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        palette = resolveMonetPalette()
         startForegroundCompat()
     }
 
@@ -113,6 +131,67 @@ class FloatingControlService : Service() {
         rootContainer = null
         _isRunning.value = false
         super.onDestroy()
+    }
+
+    private fun resolveMonetPalette(): MonetPalette {
+        val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (isDark) {
+                val primary = ContextCompat.getColor(this, android.R.color.system_accent1_200)
+                val onPrimary = ContextCompat.getColor(this, android.R.color.system_accent1_800)
+                val primaryContainer = ContextCompat.getColor(this, android.R.color.system_accent1_700)
+                val surface = ContextCompat.getColor(this, android.R.color.system_neutral1_900)
+                val surfaceHigh = ContextCompat.getColor(this, android.R.color.system_neutral1_800)
+                val onSurface = ContextCompat.getColor(this, android.R.color.system_neutral1_100)
+                val muted = ContextCompat.getColor(this, android.R.color.system_neutral2_300)
+                val outline = ContextCompat.getColor(this, android.R.color.system_neutral2_700)
+                MonetPalette(
+                    surfaceBg = ColorUtils.setAlphaComponent(surface, 236),
+                    buttonBg = surfaceHigh,
+                    buttonActiveBg = primaryContainer,
+                    primary = primary,
+                    onPrimary = onPrimary,
+                    onSurface = onSurface,
+                    onSurfaceMuted = muted,
+                    outline = outline,
+                    inactiveBg = ColorUtils.setAlphaComponent(surfaceHigh, 190)
+                )
+            } else {
+                val primary = ContextCompat.getColor(this, android.R.color.system_accent1_600)
+                val onPrimary = Color.WHITE
+                val primaryContainer = ContextCompat.getColor(this, android.R.color.system_accent1_100)
+                val surface = ContextCompat.getColor(this, android.R.color.system_neutral1_50)
+                val surfaceHigh = ContextCompat.getColor(this, android.R.color.system_neutral1_100)
+                val onSurface = ContextCompat.getColor(this, android.R.color.system_neutral1_900)
+                val muted = ContextCompat.getColor(this, android.R.color.system_neutral2_600)
+                val outline = ContextCompat.getColor(this, android.R.color.system_neutral2_200)
+                MonetPalette(
+                    surfaceBg = ColorUtils.setAlphaComponent(surface, 240),
+                    buttonBg = surfaceHigh,
+                    buttonActiveBg = primaryContainer,
+                    primary = primary,
+                    onPrimary = onPrimary,
+                    onSurface = onSurface,
+                    onSurfaceMuted = muted,
+                    outline = outline,
+                    inactiveBg = ColorUtils.setAlphaComponent(surfaceHigh, 200)
+                )
+            }
+        } else {
+            MonetPalette(
+                surfaceBg = 0xEC111827.toInt(),
+                buttonBg = 0xFF1E293B.toInt(),
+                buttonActiveBg = 0xFF004D66.toInt(),
+                primary = 0xFF7DD3FC.toInt(),
+                onPrimary = 0xFF003547.toInt(),
+                onSurface = 0xFFF1F5F9.toInt(),
+                onSurfaceMuted = 0xFF94A3B8.toInt(),
+                outline = 0xFF334155.toInt(),
+                inactiveBg = 0xFF334155.toInt()
+            )
+        }
     }
 
     private fun startForegroundCompat() {
@@ -223,13 +302,13 @@ class FloatingControlService : Service() {
             layoutParams = FrameLayout.LayoutParams(size, size)
             text = "VC"
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+            setTextColor(palette.onPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0xEE0EA5E9.toInt())
-                setStroke(dp(2), 0xFFFFFFFF.toInt())
+                setColor(palette.primary)
+                setStroke(dp(1), palette.outline)
             }
             elevation = dp(6).toFloat()
             attachDragListener(this, onClick = { setExpanded(true) })
@@ -240,26 +319,26 @@ class FloatingControlService : Service() {
     private fun buildPanelView(): LinearLayout {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(8), dp(10), dp(10))
+            setPadding(dp(12), dp(10), dp(12), dp(12))
             background = GradientDrawable().apply {
-                cornerRadius = dp(16).toFloat()
-                setColor(0xE60F172A.toInt())
-                setStroke(dp(1), 0xFF334155.toInt())
+                cornerRadius = dp(24).toFloat()
+                setColor(palette.surfaceBg)
+                setStroke(dp(1), palette.outline)
             }
-            elevation = dp(8).toFloat()
+            elevation = dp(10).toFloat()
         }
 
-        // Header (draggable handle + alpha + collapse + close)
+        // Header (draggable handle + opacity + collapse + close)
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), dp(2), dp(2), dp(6))
+            setPadding(dp(4), dp(2), dp(2), dp(8))
         }
         val title = TextView(this).apply {
             text = "OpenVCam"
-            setTextColor(0xFFF1F5F9.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(palette.onSurface)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         val alphaBtn = makeMiniHeaderButton("α") {
@@ -281,30 +360,29 @@ class FloatingControlService : Service() {
         attachDragListener(header, onClick = null)
         panel.addView(header)
 
-        // Status + ON/OFF toggle row
+        // Status + ON/OFF pill row
         val statusRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(6))
+            setPadding(dp(2), 0, dp(2), dp(8))
         }
         val toggle = TextView(this).apply {
             text = "ON"
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
             setOnClickListener {
-                FramingRepository.update { it.copy(enabled = !it.enabled) }
+                FramingRepository.update(clearPresetHighlight = false) { it.copy(enabled = !it.enabled) }
             }
         }
         toggleButton = toggle
 
         val status = TextView(this).apply {
-            text = "100% • 0°"
-            setTextColor(0xFFCBD5E1.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setPadding(dp(8), 0, 0, 0)
+            text = "100% · 0°"
+            setTextColor(palette.onSurfaceMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(dp(10), 0, 0, 0)
         }
         statusText = status
 
@@ -312,7 +390,7 @@ class FloatingControlService : Service() {
         statusRow.addView(status)
         panel.addView(statusRow)
 
-        // 3x3 Control Grid: Zoom, Pan (with hold-to-repeat), Rotate, Mirror, Reset
+        // 3x3 Framing Grid
         val grid = GridLayout(this).apply {
             columnCount = 3
             rowCount = 3
@@ -349,14 +427,14 @@ class FloatingControlService : Service() {
 
         panel.addView(grid)
 
-        // Preset row: P1..P4 (tap to apply, long-press to save current)
+        // Preset row: P1..P4
         val presetRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(4)
+                topMargin = dp(6)
             }
         }
         presetButtons.clear()
@@ -365,8 +443,8 @@ class FloatingControlService : Service() {
                 text = "P$slot"
                 gravity = Gravity.CENTER
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                typeface = Typeface.DEFAULT_BOLD
-                layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply {
                     if (slot > 1) marginStart = dp(4)
                 }
                 setOnClickListener {
@@ -387,7 +465,7 @@ class FloatingControlService : Service() {
         panel.addView(presetRow)
         updatePresetButtons()
 
-        // Video controls row (visible only when a video is active)
+        // Video controls row (only visible when MP4 active)
         val vRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             visibility = View.GONE
@@ -395,7 +473,7 @@ class FloatingControlService : Service() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(4)
+                topMargin = dp(6)
             }
         }
         val pp = makeVideoMiniButton("⏸") {
@@ -426,23 +504,23 @@ class FloatingControlService : Service() {
         videoRow = vRow
         panel.addView(vRow)
 
-        // Footer: Open app button
+        // Footer button
         val openAppBtn = TextView(this).apply {
-            text = "Open OpenVCam"
+            text = "Open Studio"
             gravity = Gravity.CENTER
-            setTextColor(0xFF38BDF8.toInt())
+            setTextColor(palette.primary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(8), dp(7), dp(8), dp(7))
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
             background = GradientDrawable().apply {
-                cornerRadius = dp(10).toFloat()
-                setColor(0xFF1E293B.toInt())
+                cornerRadius = dp(14).toFloat()
+                setColor(palette.buttonBg)
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(6)
+                topMargin = dp(8)
             }
             setOnClickListener {
                 startActivity(
@@ -461,15 +539,15 @@ class FloatingControlService : Service() {
         return TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+            setTextColor(palette.onSurface)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.DEFAULT_BOLD
-            layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply {
-                marginEnd = dp(3)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply {
+                marginEnd = dp(4)
             }
             background = GradientDrawable().apply {
-                cornerRadius = dp(8).toFloat()
-                setColor(0xFF1E293B.toInt())
+                cornerRadius = dp(12).toFloat()
+                setColor(palette.buttonBg)
             }
             setOnClickListener { onClick() }
         }
@@ -479,16 +557,16 @@ class FloatingControlService : Service() {
         return TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
-            setTextColor(0xFFCBD5E1.toInt())
+            setTextColor(palette.onSurfaceMuted)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.DEFAULT_BOLD
-            val sz = dp(28)
+            val sz = dp(30)
             layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
                 marginStart = dp(4)
             }
             background = GradientDrawable().apply {
-                cornerRadius = dp(8).toFloat()
-                setColor(0xFF1E293B.toInt())
+                shape = GradientDrawable.OVAL
+                setColor(palette.buttonBg)
             }
             setOnClickListener { onClick() }
         }
@@ -499,19 +577,18 @@ class FloatingControlService : Service() {
         val btn = TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+            setTextColor(palette.onSurface)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.DEFAULT_BOLD
-            val size = dp(48)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             val lp = GridLayout.LayoutParams().apply {
-                width = size
-                height = dp(42)
+                width = dp(52)
+                height = dp(44)
                 setMargins(dp(3), dp(3), dp(3), dp(3))
             }
             layoutParams = lp
             background = GradientDrawable().apply {
-                cornerRadius = dp(10).toFloat()
-                setColor(0xFF1E293B.toInt())
+                cornerRadius = dp(14).toFloat()
+                setColor(palette.buttonBg)
             }
         }
 
@@ -604,28 +681,35 @@ class FloatingControlService : Service() {
         val isOn = state.enabled
         toggleButton?.apply {
             text = if (isOn) "ON" else "OFF"
+            setTextColor(if (isOn) palette.onPrimary else palette.onSurfaceMuted)
             background = GradientDrawable().apply {
-                cornerRadius = dp(10).toFloat()
-                setColor(if (isOn) 0xFF0284C7.toInt() else 0xFF475569.toInt())
+                cornerRadius = dp(100).toFloat()
+                setColor(if (isOn) palette.primary else palette.inactiveBg)
             }
         }
-        bubbleView?.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(if (isOn) 0xEE0EA5E9.toInt() else 0xEE475569.toInt())
-            setStroke(dp(2), 0xFFFFFFFF.toInt())
+        bubbleView?.apply {
+            setTextColor(if (isOn) palette.onPrimary else palette.onSurfaceMuted)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (isOn) palette.primary else palette.inactiveBg)
+                setStroke(dp(1), palette.outline)
+            }
         }
         val zoomPct = (state.zoom * 100f).roundToInt()
-        val mirrorTag = if (state.mirror) " • M" else ""
-        statusText?.text = "$zoomPct% • ${state.rotationDegrees}°$mirrorTag"
+        val mirrorTag = if (state.mirror) " · M" else ""
+        statusText?.text = "$zoomPct% · ${state.rotationDegrees}°$mirrorTag"
 
         val isVideo = state.mediaType == MediaType.VIDEO
         videoRow?.visibility = if (isVideo) View.VISIBLE else View.GONE
         if (isVideo) {
             playPauseBtn?.text = if (state.playing) "⏸" else "▶"
             speedBtn?.text = "${state.playbackSpeed}×"
-            freezeBtn?.background = GradientDrawable().apply {
-                cornerRadius = dp(8).toFloat()
-                setColor(if (state.freezeFrame) 0xFF0284C7.toInt() else 0xFF1E293B.toInt())
+            freezeBtn?.apply {
+                setTextColor(if (state.freezeFrame) palette.onPrimary else palette.onSurface)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (state.freezeFrame) palette.primary else palette.buttonBg)
+                }
             }
         }
     }
@@ -643,18 +727,18 @@ class FloatingControlService : Service() {
             val isActive = activeSlot == slot
             btn.setTextColor(
                 when {
-                    isActive -> Color.WHITE
-                    hasData -> 0xFFE2E8F0.toInt()
-                    else -> 0xFF64748B.toInt()
+                    isActive -> palette.onPrimary
+                    hasData -> palette.onSurface
+                    else -> palette.onSurfaceMuted
                 }
             )
             btn.background = GradientDrawable().apply {
-                cornerRadius = dp(8).toFloat()
+                cornerRadius = dp(12).toFloat()
                 setColor(
                     when {
-                        isActive -> 0xFF0284C7.toInt()
-                        hasData -> 0xFF334155.toInt()
-                        else -> 0xFF1E293B.toInt()
+                        isActive -> palette.primary
+                        hasData -> palette.buttonActiveBg
+                        else -> palette.buttonBg
                     }
                 )
             }

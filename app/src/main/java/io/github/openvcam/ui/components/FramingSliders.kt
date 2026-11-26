@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -25,9 +26,9 @@ fun FramingSliders(
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        LabeledSlider(
+        CompactLabeledSlider(
             label = "Zoom",
             valueText = "${(state.zoom * 100f).roundToInt()}%",
             value = state.zoom,
@@ -35,7 +36,7 @@ fun FramingSliders(
             enabled = enabled,
             onValueChange = onZoomChange
         )
-        LabeledSlider(
+        CompactLabeledSlider(
             label = "Horizontal",
             valueText = "${(state.horizontal * 100f).roundToInt()}%",
             value = state.horizontal,
@@ -43,7 +44,7 @@ fun FramingSliders(
             enabled = enabled,
             onValueChange = onHorizontalChange
         )
-        LabeledSlider(
+        CompactLabeledSlider(
             label = "Vertical",
             valueText = "${(state.vertical * 100f).roundToInt()}%",
             value = state.vertical,
@@ -55,7 +56,7 @@ fun FramingSliders(
 }
 
 @Composable
-private fun LabeledSlider(
+private fun CompactLabeledSlider(
     label: String,
     valueText: String,
     value: Float,
@@ -84,7 +85,8 @@ private fun LabeledSlider(
             value = value.coerceIn(valueRange.start, valueRange.endInclusive),
             onValueChange = onValueChange,
             valueRange = valueRange,
-            enabled = enabled
+            enabled = enabled,
+            modifier = Modifier.height(34.dp)
         )
     }
 }
