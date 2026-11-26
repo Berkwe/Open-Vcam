@@ -1,0 +1,225 @@
+package io.github.openvcam.ui.screen
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Flip
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.RotateRight
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import io.github.openvcam.engine.FrameStreamHost
+import io.github.openvcam.model.FramingState
+import io.github.openvcam.store.FramingRepository
+import io.github.openvcam.ui.components.AspectRatioBar
+import io.github.openvcam.ui.components.FramingPreviewCanvas
+import io.github.openvcam.ui.components.FramingSliders
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FramingScreen() {
+    val context = LocalContext.current
+    val state by FramingRepository.state.collectAsState()
+    val activeStreams by FrameStreamHost.activeStreamCount.collectAsState()
+
+    val activeBitmap = remember(state.imagePath, state.imageVersion) {
+        FramingRepository.getActiveBitmap(context)
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            FramingRepository.importImage(context, uri)
+        }
+    }
+
+    val launchPicker = {
+        photoPicker.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("Frame image", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = if (activeStreams > 0) {
+                                "Output framing • Live ($activeStreams)"
+                            } else {
+                                "Output framing"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (activeStreams > 0) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                },
+                actions = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(end = 12.dp)
+                    ) {
+                        Text(
+                            text = if (state.enabled) "ON" else "OFF",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Switch(
+                            checked = state.enabled,
+                            onCheckedChange = { checked ->
+                                FramingRepository.update { it.copy(enabled = checked) }
+                            }
+                        )
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 16.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Aspect ratio selector bar
+            AspectRatioBar(
+                selected = state.aspectRatio,
+                onSelect = { preset ->
+                    FramingRepository.update { it.copy(aspectRatio = preset) }
+                }
+            )
+
+            // Interactive preview (drag to pan, pinch to zoom)
+            FramingPreviewCanvas(
+                bitmap = activeBitmap,
+                state = state,
+                onTransform = { dx, dy, zoomFactor, viewSize ->
+                    val bmp = activeBitmap ?: return@FramingPreviewCanvas
+                    FramingRepository.update { current ->
+                        val nextZoom = FramingState.normalizeScale(current.zoom * zoomFactor)
+                        current.copy(zoom = nextZoom).applyDragPixels(
+                            dxPx = dx,
+                            dyPx = dy,
+                            viewW = viewSize.width.toFloat(),
+                            viewH = viewSize.height.toFloat(),
+                            srcW = bmp.width,
+                            srcH = bmp.height
+                        )
+                    }
+                },
+                onPickImage = launchPicker
+            )
+
+            // Rotation, mirror, reset and image picker controls
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = launchPicker,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Outlined.PhotoLibrary, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (activeBitmap == null) "Select image" else "Change image")
+                }
+
+                AssistChip(
+                    onClick = {
+                        FramingRepository.update {
+                            it.copy(rotationDegrees = (it.rotationDegrees + 90) % 360)
+                        }
+                    },
+                    label = { Text("${state.rotationDegrees}°") },
+                    leadingIcon = { Icon(Icons.Outlined.RotateRight, contentDescription = "Rotate") }
+                )
+
+                FilterChip(
+                    selected = state.mirror,
+                    onClick = {
+                        FramingRepository.update { it.copy(mirror = !it.mirror) }
+                    },
+                    label = { Text("Mirror") },
+                    leadingIcon = { Icon(Icons.Outlined.Flip, contentDescription = "Mirror") }
+                )
+            }
+
+            // Zoom, Horizontal, Vertical sliders
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    FramingSliders(
+                        state = state,
+                        enabled = activeBitmap != null,
+                        onZoomChange = { z ->
+                            FramingRepository.update { it.copy(zoom = z) }
+                        },
+                        onHorizontalChange = { h ->
+                            FramingRepository.update { it.copy(horizontal = h) }
+                        },
+                        onVerticalChange = { v ->
+                            FramingRepository.update { it.copy(vertical = v) }
+                        }
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedButton(
+                        onClick = { FramingRepository.resetFraming() },
+                        enabled = activeBitmap != null,
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Icon(Icons.Outlined.RestartAlt, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Reset framing")
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
