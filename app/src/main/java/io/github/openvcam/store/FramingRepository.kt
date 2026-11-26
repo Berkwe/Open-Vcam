@@ -12,6 +12,7 @@ import androidx.exifinterface.media.ExifInterface
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import io.github.openvcam.model.AspectRatioPreset
+import io.github.openvcam.model.CameraLensFilter
 import io.github.openvcam.model.FramingPreset
 import io.github.openvcam.model.FramingState
 import io.github.openvcam.model.MediaItem
@@ -38,6 +39,8 @@ object FramingRepository {
     const val KEY_VERTICAL = "vertical"
     const val KEY_ROTATION = "rotation"
     const val KEY_MIRROR = "mirror"
+    const val KEY_LENS_FILTER = "lens_filter"
+    const val KEY_TARGET_FPS = "target_fps"
     private const val KEY_LIBRARY_JSON = "library_json"
     private const val KEY_PRESETS_JSON = "presets_json"
     private const val LIBRARY_DIR_NAME = "library"
@@ -57,6 +60,9 @@ object FramingRepository {
 
     private val _xposedActive = MutableStateFlow(false)
     val xposedServiceConnected: StateFlow<Boolean> = _xposedActive.asStateFlow()
+
+    private val _scopedPackages = MutableStateFlow<List<String>>(emptyList())
+    val scopedPackages: StateFlow<List<String>> = _scopedPackages.asStateFlow()
 
     @Volatile
     private var initialized = false
@@ -117,7 +123,9 @@ object FramingRepository {
                 horizontal = prefs.getFloat(KEY_HORIZONTAL, 0.0f),
                 vertical = prefs.getFloat(KEY_VERTICAL, 0.0f),
                 rotationDegrees = prefs.getInt(KEY_ROTATION, 0),
-                mirror = prefs.getBoolean(KEY_MIRROR, false)
+                mirror = prefs.getBoolean(KEY_MIRROR, false),
+                lensFilter = CameraLensFilter.fromName(prefs.getString(KEY_LENS_FILTER, null)),
+                targetFps = prefs.getInt(KEY_TARGET_FPS, 30)
             ).clamped()
             _state.value = loaded
             if (loaded.imagePath != null) {
@@ -136,6 +144,7 @@ object FramingRepository {
                     Log.i(TAG, "XposedService bound: framework=${service.frameworkName} api=${service.apiVersion}")
                     xposedService = service
                     _xposedActive.value = true
+                    _scopedPackages.value = runCatching { service.scope.sorted() }.getOrDefault(emptyList())
                     syncAllToRemote(service, _state.value)
                 }
 
@@ -381,6 +390,8 @@ object FramingRepository {
                 .putFloat(KEY_VERTICAL, state.vertical)
                 .putInt(KEY_ROTATION, state.rotationDegrees)
                 .putBoolean(KEY_MIRROR, state.mirror)
+                .putString(KEY_LENS_FILTER, state.lensFilter.name)
+                .putInt(KEY_TARGET_FPS, state.targetFps)
                 .apply()
         }.onFailure {
             Log.w(TAG, "Failed to write Xposed remote prefs: ${it.message}")

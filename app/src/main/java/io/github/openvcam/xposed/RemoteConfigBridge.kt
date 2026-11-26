@@ -8,6 +8,7 @@ import android.util.Log
 import io.github.libxposed.api.XposedModule
 import io.github.openvcam.engine.YuvJpegConverter
 import io.github.openvcam.model.AspectRatioPreset
+import io.github.openvcam.model.CameraLensFilter
 import io.github.openvcam.model.FramingState
 import io.github.openvcam.store.FramingRepository
 
@@ -124,7 +125,9 @@ object RemoteConfigBridge {
             horizontal = prefs.getFloat(FramingRepository.KEY_HORIZONTAL, 0.0f),
             vertical = prefs.getFloat(FramingRepository.KEY_VERTICAL, 0.0f),
             rotationDegrees = prefs.getInt(FramingRepository.KEY_ROTATION, 0),
-            mirror = prefs.getBoolean(FramingRepository.KEY_MIRROR, false)
+            mirror = prefs.getBoolean(FramingRepository.KEY_MIRROR, false),
+            lensFilter = CameraLensFilter.fromName(prefs.getString(FramingRepository.KEY_LENS_FILTER, null)),
+            targetFps = prefs.getInt(FramingRepository.KEY_TARGET_FPS, 30)
         ).clamped()
     }
 }

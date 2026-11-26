@@ -1,7 +1,12 @@
 package io.github.openvcam.xposed
 
+import android.app.Application
+import android.content.Context
 import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.params.OutputConfiguration
 import android.media.ImageReader
@@ -10,6 +15,7 @@ import android.util.Log
 import android.view.Surface
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import io.github.openvcam.model.CameraLensFilter
 import java.lang.reflect.Field
 import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -96,11 +102,12 @@ object Camera2Hook {
                     } ?: listIndices.first()
 
                     val active = RemoteConfigBridge.isActive()
-                    Log.i(TAG, "createCaptureSessionInternal called, active=$active")
-                    if (!active) {
+                    val device = chain.thisObject ?: return@intercept chain.proceed()
+                    val lensOk = shouldHookDevice(device)
+                    Log.i(TAG, "createCaptureSessionInternal called, active=$active lensOk=$lensOk")
+                    if (!active || !lensOk) {
                         return@intercept chain.proceed()
                     }
-                    val device = chain.thisObject ?: return@intercept chain.proceed()
                     val outputConfigs = origArgs[listArgIndex] as? List<*>
                         ?: return@intercept chain.proceed()
 
@@ -194,6 +201,23 @@ object Camera2Hook {
             TAG,
             "Hooked ${createMethods.size} createCaptureSessionInternal, ${submitMethods.size} submitCaptureRequest"
         )
+    }
+
+    private fun shouldHookDevice(device: Any): Boolean {
+        val filter = RemoteConfigBridge.currentState.lensFilter
+        if (filter == CameraLensFilter.ALL) return true
+        val cameraId = (device as? CameraDevice)?.id ?: return true
+        val facing = runCatching {
+            val at = Class.forName("android.app.ActivityThread")
+            val app = at.getMethod("currentApplication").invoke(null) as? Application ?: return true
+            val cm = app.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return true
+            cm.getCameraCharacteristics(cameraId).get(CameraCharacteristics.LENS_FACING)
+        }.getOrNull() ?: return true
+        return when (filter) {
+            CameraLensFilter.ALL -> true
+            CameraLensFilter.BACK -> facing == CameraCharacteristics.LENS_FACING_BACK
+            CameraLensFilter.FRONT -> facing == CameraCharacteristics.LENS_FACING_FRONT
+        }
     }
 
     private fun getSurfaceSetField(): Field? {

@@ -85,7 +85,8 @@ class LocalSurfaceFeeder(
                         }
                     }
                 }
-                Thread.sleep(FRAME_INTERVAL_MS)
+                val fps = RemoteConfigBridge.currentState.targetFps.coerceIn(10, 60)
+                Thread.sleep(1000L / fps)
             }
         } catch (_: InterruptedException) {
             // shutdown
@@ -175,7 +176,8 @@ class LocalSurfaceFeeder(
                         runCatching { surface.unlockCanvasAndPost(canvas) }
                     }
                 }
-                Thread.sleep(FRAME_INTERVAL_MS)
+                val fps = RemoteConfigBridge.currentState.targetFps.coerceIn(10, 60)
+                Thread.sleep(1000L / fps)
             }
         } catch (_: InterruptedException) {
             // shutdown

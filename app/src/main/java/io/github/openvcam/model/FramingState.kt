@@ -28,13 +28,16 @@ data class FramingState(
     val horizontal: Float = 0.0f,
     val vertical: Float = 0.0f,
     val rotationDegrees: Int = 0,
-    val mirror: Boolean = false
+    val mirror: Boolean = false,
+    val lensFilter: CameraLensFilter = CameraLensFilter.ALL,
+    val targetFps: Int = 30
 ) {
     fun clamped(): FramingState = copy(
         zoom = zoom.coerceIn(MIN_ZOOM, MAX_ZOOM),
         horizontal = horizontal.coerceIn(-1f, 1f),
         vertical = vertical.coerceIn(-1f, 1f),
-        rotationDegrees = ((rotationDegrees % 360) + 360) % 360 / 90 * 90
+        rotationDegrees = ((rotationDegrees % 360) + 360) % 360 / 90 * 90,
+        targetFps = targetFps.coerceIn(10, 60)
     )
 
     /**

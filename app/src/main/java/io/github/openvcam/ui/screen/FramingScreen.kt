@@ -54,6 +54,7 @@ import io.github.openvcam.model.FramingState
 import io.github.openvcam.overlay.FloatingControlService
 import io.github.openvcam.store.FramingRepository
 import io.github.openvcam.ui.components.AspectRatioBar
+import io.github.openvcam.ui.components.CameraSettingsCard
 import io.github.openvcam.ui.components.FramingPreviewCanvas
 import io.github.openvcam.ui.components.FramingSliders
 import io.github.openvcam.ui.components.MediaLibraryStrip
@@ -69,6 +70,7 @@ fun FramingScreen() {
     val presets by FramingRepository.presets.collectAsState()
     val activePresetSlot by FramingRepository.activePresetSlot.collectAsState()
     val xposedConnected by FramingRepository.xposedServiceConnected.collectAsState()
+    val scopedPackages by FramingRepository.scopedPackages.collectAsState()
     val activeStreams by FrameStreamHost.activeStreamCount.collectAsState()
     val overlayRunning by FloatingControlService.isRunning.collectAsState()
 
@@ -339,6 +341,25 @@ fun FramingScreen() {
                 onSelect = { id -> FramingRepository.selectMediaItem(context, id) },
                 onDelete = { id -> FramingRepository.deleteMediaItem(context, id) },
                 onAddNew = launchPicker
+            )
+
+            // Camera & Output Settings + LSPosed Scope Launcher
+            CameraSettingsCard(
+                lensFilter = state.lensFilter,
+                targetFps = state.targetFps,
+                scopedPackages = scopedPackages,
+                onSelectLens = { lens ->
+                    FramingRepository.update(clearPresetHighlight = false) { it.copy(lensFilter = lens) }
+                },
+                onSelectFps = { fps ->
+                    FramingRepository.update(clearPresetHighlight = false) { it.copy(targetFps = fps) }
+                },
+                onLaunchPackage = { pkg ->
+                    val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
+                    if (launchIntent != null) {
+                        context.startActivity(launchIntent)
+                    }
+                }
             )
 
             Spacer(Modifier.height(16.dp))
