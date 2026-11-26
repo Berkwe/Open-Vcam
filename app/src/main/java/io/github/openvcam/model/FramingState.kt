@@ -6,8 +6,12 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 /**
  * Immutable framing configuration shared between the Compose UI,
@@ -16,7 +20,7 @@ import kotlin.math.min
  * - [zoom]: 1.0f (fit/fill base) .. 5.0f (500%)
  * - [horizontal]: -1.0f (far left) .. +1.0f (far right)
  * - [vertical]: -1.0f (far top) .. +1.0f (far bottom)
- * - [rotationDegrees]: 0, 90, 180, 270
+ * - [rotationDegrees]: free angle in [0f, 360f)
  * - [mirror]: horizontal flip
  */
 data class FramingState(
@@ -27,7 +31,7 @@ data class FramingState(
     val zoom: Float = 1.0f,
     val horizontal: Float = 0.0f,
     val vertical: Float = 0.0f,
-    val rotationDegrees: Int = 0,
+    val rotationDegrees: Float = 0f,
     val mirror: Boolean = false,
     val lensFilter: CameraLensFilter = CameraLensFilter.ALL,
     val targetFps: Int = 30,
@@ -42,14 +46,35 @@ data class FramingState(
         zoom = zoom.coerceIn(MIN_ZOOM, MAX_ZOOM),
         horizontal = horizontal.coerceIn(-1f, 1f),
         vertical = vertical.coerceIn(-1f, 1f),
-        rotationDegrees = ((rotationDegrees % 360) + 360) % 360 / 90 * 90,
+        rotationDegrees = normalizeRotation(rotationDegrees),
         targetFps = targetFps.coerceIn(10, 60),
         playbackSpeed = playbackSpeed.coerceIn(0.5f, 2.0f)
     )
 
     /**
+     * Advances rotation cleanly to the next cardinal 90° multiple (0° -> 90° -> 180° -> 270° -> 0°).
+     */
+    fun rotatedBy90(): FramingState {
+        val next = (floor((normalizeRotation(rotationDegrees) + 0.5f) / 90f) + 1f) * 90f
+        return copy(rotationDegrees = normalizeRotation(next))
+    }
+
+    /**
+     * Computes effective bounding dimensions of [srcW] x [srcH] under [rotationDegrees].
+     * Matches exact swapped dimensions at 90°/270° and transitions smoothly at arbitrary angles.
+     */
+    fun effectiveSourceBounds(srcW: Float, srcH: Float): Pair<Float, Float> {
+        val rad = Math.toRadians(rotationDegrees.toDouble())
+        val c = abs(cos(rad)).toFloat()
+        val s = abs(sin(rad)).toFloat()
+        val effW = max(1f, srcW * c + srcH * s)
+        val effH = max(1f, srcW * s + srcH * c)
+        return effW to effH
+    }
+
+    /**
      * Renders [source] into [targetCanvas] of size [outWidth] x [outHeight]
-     * applying aspect ratio, rotation, mirror, zoom, and pan consistently
+     * applying aspect ratio, free rotation, mirror, zoom, and pan consistently
      * across both the UI preview and virtual camera outputs.
      */
     fun drawToCanvas(
@@ -67,10 +92,7 @@ data class FramingState(
         val srcH = source.height.toFloat()
         if (srcW <= 0f || srcH <= 0f) return
 
-        val rotated90 = rotationDegrees == 90 || rotationDegrees == 270
-        val effSrcW = if (rotated90) srcH else srcW
-        val effSrcH = if (rotated90) srcW else srcH
-
+        val (effSrcW, effSrcH) = effectiveSourceBounds(srcW, srcH)
         val targetRect = computeViewportRect(outWidth.toFloat(), outHeight.toFloat(), effSrcW, effSrcH)
 
         targetCanvas.save()
@@ -96,8 +118,8 @@ data class FramingState(
 
         val matrix = Matrix()
         matrix.postTranslate(-srcW * 0.5f, -srcH * 0.5f)
-        if (rotationDegrees != 0) {
-            matrix.postRotate(rotationDegrees.toFloat())
+        if (rotationDegrees != 0f) {
+            matrix.postRotate(rotationDegrees)
         }
         if (mirror) {
             matrix.postScale(-1f, 1f)
@@ -148,9 +170,7 @@ data class FramingState(
         srcH: Int
     ): FramingState {
         if (viewW <= 0f || viewH <= 0f || srcW <= 0 || srcH <= 0) return this
-        val rotated90 = rotationDegrees == 90 || rotationDegrees == 270
-        val effSrcW = (if (rotated90) srcH else srcW).toFloat()
-        val effSrcH = (if (rotated90) srcW else srcH).toFloat()
+        val (effSrcW, effSrcH) = effectiveSourceBounds(srcW.toFloat(), srcH.toFloat())
 
         val rect = computeViewportRect(viewW, viewH, effSrcW, effSrcH)
         val baseScale = max(rect.width() / effSrcW, rect.height() / effSrcH)
@@ -168,9 +188,37 @@ data class FramingState(
     companion object {
         const val MIN_ZOOM = 1.0f
         const val MAX_ZOOM = 5.0f
+        const val SNAP_THRESHOLD_DEGREES = 4.5f
 
+        private val CARDINAL_ANGLES = floatArrayOf(0f, 90f, 180f, 270f)
         private val DEFAULT_PAINT = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
         fun normalizeScale(value: Float): Float = min(MAX_ZOOM, max(MIN_ZOOM, value))
+
+        fun normalizeRotation(degrees: Float): Float {
+            if (!degrees.isFinite()) return 0f
+            val mod = ((degrees % 360f) + 360f) % 360f
+            return if (mod >= 359.95f || mod < 0.05f) 0f else mod
+        }
+
+        /**
+         * Snaps [rawDegrees] to the nearest cardinal angle (0°, 90°, 180°, 270°)
+         * if within [threshold] degrees. Returns (angle, didSnap).
+         */
+        fun snapAngle(rawDegrees: Float, threshold: Float = SNAP_THRESHOLD_DEGREES): Pair<Float, Boolean> {
+            val norm = normalizeRotation(rawDegrees)
+            for (cardinal in CARDINAL_ANGLES) {
+                val dist = angularDistance(norm, cardinal)
+                if (dist <= threshold) {
+                    return cardinal to true
+                }
+            }
+            return norm to false
+        }
+
+        fun angularDistance(a: Float, b: Float): Float {
+            val diff = abs(normalizeRotation(a) - normalizeRotation(b))
+            return min(diff, 360f - diff)
+        }
     }
 }

@@ -143,7 +143,11 @@ object RemoteConfigBridge {
             zoom = prefs.getFloat(FramingRepository.KEY_ZOOM, 1.0f),
             horizontal = prefs.getFloat(FramingRepository.KEY_HORIZONTAL, 0.0f),
             vertical = prefs.getFloat(FramingRepository.KEY_VERTICAL, 0.0f),
-            rotationDegrees = prefs.getInt(FramingRepository.KEY_ROTATION, 0),
+            rotationDegrees = if (prefs.contains(FramingRepository.KEY_ROTATION_FLOAT)) {
+                prefs.getFloat(FramingRepository.KEY_ROTATION_FLOAT, 0f)
+            } else {
+                prefs.getInt(FramingRepository.KEY_ROTATION, 0).toFloat()
+            },
             mirror = prefs.getBoolean(FramingRepository.KEY_MIRROR, false),
             lensFilter = CameraLensFilter.fromName(prefs.getString(FramingRepository.KEY_LENS_FILTER, null)),
             targetFps = prefs.getInt(FramingRepository.KEY_TARGET_FPS, 30),

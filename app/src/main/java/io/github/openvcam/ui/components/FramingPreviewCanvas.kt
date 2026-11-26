@@ -1,6 +1,7 @@
 package io.github.openvcam.ui.components
 
 import android.graphics.Bitmap
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,7 +26,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -41,26 +44,50 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import io.github.openvcam.R
 import io.github.openvcam.model.FramingState
 import io.github.openvcam.model.MediaType
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Interactive preview canvas supporting direct one-finger pan and two-finger
- * pinch-to-zoom, synchronized with the sliders and live virtual camera feed.
+ * Interactive preview canvas supporting one-finger pan, two-finger pinch-to-zoom,
+ * and two-finger free rotation with magnetic 90° snap + haptic feedback.
  */
 @Composable
 fun FramingPreviewCanvas(
     bitmap: Bitmap?,
     state: FramingState,
-    onTransform: (panDxPx: Float, panDyPx: Float, zoomFactor: Float, viewSize: IntSize) -> Unit,
+    onTransform: (
+        panDxPx: Float,
+        panDyPx: Float,
+        zoomFactor: Float,
+        newRotationDegrees: Float?,
+        viewSize: IntSize
+    ) -> Unit,
     onPickImage: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     val latestOnTransform by rememberUpdatedState(onTransform)
+    val view = LocalView.current
+
+    // Track unsnapped angle so users can smoothly pull away from magnetic cardinal angles
+    var rawRotation by remember { mutableFloatStateOf(state.rotationDegrees) }
+    var wasSnapped by remember { mutableStateOf(FramingState.snapAngle(state.rotationDegrees).second) }
+
+    // Keep rawRotation in sync when rotation changes externally (90° button, Reset, Slider, Preset)
+    LaunchedEffect(state.rotationDegrees) {
+        val (snappedRaw, _) = FramingState.snapAngle(rawRotation)
+        if (FramingState.angularDistance(snappedRaw, state.rotationDegrees) > 0.5f) {
+            rawRotation = state.rotationDegrees
+            wasSnapped = FramingState.snapAngle(state.rotationDegrees).second
+        }
+    }
 
     val shape = RoundedCornerShape(24.dp)
     val frameAccent = MaterialTheme.colorScheme.primary
@@ -79,9 +106,19 @@ fun FramingPreviewCanvas(
                     Modifier.clickable { onPickImage() }
                 } else {
                     Modifier.pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
+                        detectTransformGestures { _, pan, zoom, rotation ->
                             if (boxSize.width > 0 && boxSize.height > 0) {
-                                latestOnTransform(pan.x, pan.y, zoom, boxSize)
+                                var nextRot: Float? = null
+                                if (abs(rotation) > 0.01f) {
+                                    rawRotation = FramingState.normalizeRotation(rawRotation + rotation)
+                                    val (snapped, isSnapped) = FramingState.snapAngle(rawRotation)
+                                    if (isSnapped && !wasSnapped) {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    }
+                                    wasSnapped = isSnapped
+                                    nextRot = snapped
+                                }
+                                latestOnTransform(pan.x, pan.y, zoom, nextRot, boxSize)
                             }
                         }
                     }
@@ -111,13 +148,13 @@ fun FramingPreviewCanvas(
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "Tap to choose photo or video",
+                    text = stringResource(R.string.preview_empty_title),
                     style = MaterialTheme.typography.titleSmall,
                     color = Color.White.copy(alpha = 0.9f)
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Drag to pan • Pinch to zoom",
+                    text = stringResource(R.string.preview_empty_subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.6f)
                 )
@@ -131,9 +168,10 @@ fun FramingPreviewCanvas(
                         state.drawToCanvas(canvas.nativeCanvas, bitmap, w, h)
                     }
 
-                    val rotated90 = state.rotationDegrees == 90 || state.rotationDegrees == 270
-                    val effW = (if (rotated90) bitmap.height else bitmap.width).toFloat()
-                    val effH = (if (rotated90) bitmap.width else bitmap.height).toFloat()
+                    val (effW, effH) = state.effectiveSourceBounds(
+                        bitmap.width.toFloat(),
+                        bitmap.height.toFloat()
+                    )
                     val vp = state.computeViewportRect(size.width, size.height, effW, effH)
 
                     // Active output framing border
@@ -157,6 +195,8 @@ fun FramingPreviewCanvas(
             }
 
             // Compact live framing badge
+            val mirrorBadge = stringResource(R.string.badge_mirror_short)
+            val rotInt = state.rotationDegrees.roundToInt() % 360
             Surface(
                 shape = RoundedCornerShape(100.dp),
                 color = Color.Black.copy(alpha = 0.56f),
@@ -171,14 +211,14 @@ fun FramingPreviewCanvas(
                 ) {
                     if (state.mediaType == MediaType.VIDEO) {
                         Text(
-                            text = "MP4",
+                            text = stringResource(R.string.badge_mp4),
                             style = MaterialTheme.typography.labelSmall,
                             color = frameAccent
                         )
                     }
                     Text(
-                        text = "${(state.zoom * 100f).roundToInt()}% · ${state.rotationDegrees}°" +
-                            if (state.mirror) " · M" else "",
+                        text = "${(state.zoom * 100f).roundToInt()}% · $rotInt°" +
+                            if (state.mirror) " · $mirrorBadge" else "",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White
                     )

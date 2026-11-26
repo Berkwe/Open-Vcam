@@ -74,7 +74,7 @@ data class FramingPreset(
     val zoom: Float,
     val horizontal: Float,
     val vertical: Float,
-    val rotationDegrees: Int,
+    val rotationDegrees: Float,
     val mirror: Boolean
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -84,7 +84,7 @@ data class FramingPreset(
         .put("zoom", zoom.toDouble())
         .put("horizontal", horizontal.toDouble())
         .put("vertical", vertical.toDouble())
-        .put("rotation", rotationDegrees)
+        .put("rotation", rotationDegrees.toDouble())
         .put("mirror", mirror)
 
     companion object {
@@ -99,7 +99,7 @@ data class FramingPreset(
                 zoom = obj.optDouble("zoom", 1.0).toFloat(),
                 horizontal = obj.optDouble("horizontal", 0.0).toFloat(),
                 vertical = obj.optDouble("vertical", 0.0).toFloat(),
-                rotationDegrees = obj.optInt("rotation", 0),
+                rotationDegrees = obj.optDouble("rotation", 0.0).toFloat(),
                 mirror = obj.optBoolean("mirror", false)
             )
         }

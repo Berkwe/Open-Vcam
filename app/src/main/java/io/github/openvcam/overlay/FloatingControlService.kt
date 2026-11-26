@@ -35,6 +35,7 @@ import io.github.openvcam.R
 import io.github.openvcam.model.FramingState
 import io.github.openvcam.model.MediaType
 import io.github.openvcam.store.FramingRepository
+import io.github.openvcam.ui.AppLocaleManager
 import io.github.openvcam.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +88,10 @@ class FloatingControlService : Service() {
     private var expanded = false
     private var alphaIndex = 0
     private val alphaLevels = floatArrayOf(0.96f, 0.74f, 0.50f)
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocaleManager.wrapContext(newBase))
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -198,10 +203,10 @@ class FloatingControlService : Service() {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Floating Camera Controls",
+            getString(R.string.overlay_notif_channel_name),
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Active while OpenVCam floating controls are displayed"
+            description = getString(R.string.overlay_notif_channel_desc)
             setShowBadge(false)
         }
         nm.createNotificationChannel(channel)
@@ -221,10 +226,10 @@ class FloatingControlService : Service() {
 
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle("OpenVCam controls active")
-            .setContentText("Tap the floating bubble to frame the live feed")
+            .setContentTitle(getString(R.string.overlay_notif_title))
+            .setContentText(getString(R.string.overlay_notif_text))
             .setContentIntent(openIntent)
-            .addAction(Notification.Action.Builder(null, "Stop", stopIntent).build())
+            .addAction(Notification.Action.Builder(null, getString(R.string.overlay_action_stop), stopIntent).build())
             .setOngoing(true)
             .build()
 
@@ -300,7 +305,7 @@ class FloatingControlService : Service() {
         val size = dp(52)
         return TextView(this).apply {
             layoutParams = FrameLayout.LayoutParams(size, size)
-            text = "VC"
+            text = getString(R.string.overlay_bubble_label)
             gravity = Gravity.CENTER
             setTextColor(palette.onPrimary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -335,7 +340,7 @@ class FloatingControlService : Service() {
             setPadding(dp(4), dp(2), dp(2), dp(8))
         }
         val title = TextView(this).apply {
-            text = "OpenVCam"
+            text = getString(R.string.app_name)
             setTextColor(palette.onSurface)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -367,7 +372,7 @@ class FloatingControlService : Service() {
             setPadding(dp(2), 0, dp(2), dp(8))
         }
         val toggle = TextView(this).apply {
-            text = "ON"
+            text = getString(R.string.overlay_state_on)
             gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -416,7 +421,7 @@ class FloatingControlService : Service() {
         })
 
         grid.addView(makeControlButton("90°", repeat = false) {
-            FramingRepository.update { it.copy(rotationDegrees = (it.rotationDegrees + 90) % 360) }
+            FramingRepository.update { it.rotatedBy90() }
         })
         grid.addView(makeControlButton("↓", repeat = true) {
             FramingRepository.update { it.copy(vertical = it.vertical + PAN_STEP) }
@@ -506,7 +511,7 @@ class FloatingControlService : Service() {
 
         // Footer button
         val openAppBtn = TextView(this).apply {
-            text = "Open Studio"
+            text = getString(R.string.overlay_open_studio)
             gravity = Gravity.CENTER
             setTextColor(palette.primary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
@@ -680,7 +685,7 @@ class FloatingControlService : Service() {
     private fun updateUiFromState(state: FramingState) {
         val isOn = state.enabled
         toggleButton?.apply {
-            text = if (isOn) "ON" else "OFF"
+            text = getString(if (isOn) R.string.overlay_state_on else R.string.overlay_state_off)
             setTextColor(if (isOn) palette.onPrimary else palette.onSurfaceMuted)
             background = GradientDrawable().apply {
                 cornerRadius = dp(100).toFloat()
@@ -696,8 +701,9 @@ class FloatingControlService : Service() {
             }
         }
         val zoomPct = (state.zoom * 100f).roundToInt()
-        val mirrorTag = if (state.mirror) " · M" else ""
-        statusText?.text = "$zoomPct% · ${state.rotationDegrees}°$mirrorTag"
+        val rotInt = state.rotationDegrees.roundToInt() % 360
+        val mirrorTag = if (state.mirror) " · ${getString(R.string.badge_mirror_short)}" else ""
+        statusText?.text = "$zoomPct% · $rotInt°$mirrorTag"
 
         val isVideo = state.mediaType == MediaType.VIDEO
         videoRow?.visibility = if (isVideo) View.VISIBLE else View.GONE
@@ -716,7 +722,7 @@ class FloatingControlService : Service() {
 
     private fun updateAlphaLabel() {
         val pct = (alphaLevels[alphaIndex] * 100f).roundToInt()
-        alphaButton?.contentDescription = "Opacity $pct%"
+        alphaButton?.contentDescription = getString(R.string.overlay_opacity_cd, pct)
     }
 
     private fun updatePresetButtons() {

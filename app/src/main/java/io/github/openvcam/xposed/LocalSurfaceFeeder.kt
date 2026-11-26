@@ -194,7 +194,7 @@ class LocalSurfaceFeeder(
         res = 31 * res + s.zoom.toBits()
         res = 31 * res + s.horizontal.toBits()
         res = 31 * res + s.vertical.toBits()
-        res = 31 * res + s.rotationDegrees
+        res = 31 * res + s.rotationDegrees.toBits()
         res = 31 * res + (if (s.mirror) 1 else 0)
         res = 31 * res + w
         res = 31 * res + h

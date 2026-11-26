@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.Launch
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.AcUnit
@@ -67,18 +68,29 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import io.github.openvcam.R
 import io.github.openvcam.model.AspectRatioPreset
 import io.github.openvcam.model.CameraLensFilter
 import io.github.openvcam.model.FramingPreset
 import io.github.openvcam.model.FramingState
 import io.github.openvcam.model.MediaItem
 import io.github.openvcam.model.MediaType
+import io.github.openvcam.ui.AppLanguage
 import io.github.openvcam.ui.components.FramingPreviewCanvas
 import io.github.openvcam.ui.components.FramingSliders
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+@Composable
+private fun aspectPresetLabel(preset: AspectRatioPreset): String = when (preset) {
+    AspectRatioPreset.ORIGINAL -> stringResource(R.string.aspect_original)
+    AspectRatioPreset.CAMERA_FRAME -> stringResource(R.string.aspect_camera_frame)
+    else -> preset.label
+}
 
 @Composable
 fun StudioTab(
@@ -86,11 +98,12 @@ fun StudioTab(
     activeBitmap: Bitmap?,
     onPickMedia: () -> Unit,
     onSelectAspect: (AspectRatioPreset) -> Unit,
-    onTransform: (Float, Float, Float, androidx.compose.ui.unit.IntSize) -> Unit,
+    onTransform: (Float, Float, Float, Float?, IntSize) -> Unit,
     onRotate: () -> Unit,
     onToggleMirror: () -> Unit,
     onReset: () -> Unit,
     onZoomChange: (Float) -> Unit,
+    onRotationChange: (Float) -> Unit,
     onHorizontalChange: (Float) -> Unit,
     onVerticalChange: (Float) -> Unit,
     onTogglePlay: () -> Unit,
@@ -117,7 +130,7 @@ fun StudioTab(
                 FilterChip(
                     selected = preset == state.aspectRatio,
                     onClick = { onSelectAspect(preset) },
-                    label = { Text(preset.label) }
+                    label = { Text(aspectPresetLabel(preset)) }
                 )
             }
         }
@@ -149,7 +162,9 @@ fun StudioTab(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (activeBitmap == null) "Select media" else "Change media",
+                    text = stringResource(
+                        if (activeBitmap == null) R.string.action_select_media else R.string.action_change_media
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -162,7 +177,7 @@ fun StudioTab(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.RotateRight,
-                    contentDescription = "Rotate 90°"
+                    contentDescription = stringResource(R.string.cd_rotate_90)
                 )
             }
 
@@ -174,7 +189,7 @@ fun StudioTab(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Flip,
-                    contentDescription = "Mirror"
+                    contentDescription = stringResource(R.string.cd_mirror)
                 )
             }
 
@@ -185,7 +200,7 @@ fun StudioTab(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.RestartAlt,
-                    contentDescription = "Reset framing"
+                    contentDescription = stringResource(R.string.cd_reset_framing)
                 )
             }
         }
@@ -208,7 +223,13 @@ fun StudioTab(
                     FilterChip(
                         selected = state.playing,
                         onClick = onTogglePlay,
-                        label = { Text(if (state.playing) "Pause" else "Play") },
+                        label = {
+                            Text(
+                                stringResource(
+                                    if (state.playing) R.string.video_pause else R.string.video_play
+                                )
+                            )
+                        },
                         leadingIcon = {
                             Icon(
                                 imageVector = if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -220,7 +241,7 @@ fun StudioTab(
                     FilterChip(
                         selected = false,
                         onClick = onRestartVideo,
-                        label = { Text("Restart") },
+                        label = { Text(stringResource(R.string.video_restart)) },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Rounded.Replay,
@@ -232,7 +253,7 @@ fun StudioTab(
                     FilterChip(
                         selected = state.loop,
                         onClick = onToggleLoop,
-                        label = { Text("Loop") },
+                        label = { Text(stringResource(R.string.video_loop)) },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Rounded.Repeat,
@@ -256,7 +277,7 @@ fun StudioTab(
                     FilterChip(
                         selected = state.freezeFrame,
                         onClick = onToggleFreeze,
-                        label = { Text("Freeze") },
+                        label = { Text(stringResource(R.string.video_freeze)) },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Rounded.AcUnit,
@@ -279,6 +300,7 @@ fun StudioTab(
                 state = state,
                 enabled = activeBitmap != null,
                 onZoomChange = onZoomChange,
+                onRotationChange = onRotationChange,
                 onHorizontalChange = onHorizontalChange,
                 onVerticalChange = onVerticalChange,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
@@ -318,12 +340,12 @@ fun LibraryTab(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Quick presets",
+                    text = stringResource(R.string.section_quick_presets),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Synced with floating panel",
+                    text = stringResource(R.string.subtitle_synced_floating),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -364,12 +386,12 @@ fun LibraryTab(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Media library (${library.size})",
+                    text = stringResource(R.string.section_media_library, library.size),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Tap to switch live",
+                    text = stringResource(R.string.subtitle_tap_switch_live),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -403,13 +425,13 @@ fun LibraryTab(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.AddPhotoAlternate,
-                                                contentDescription = "Add media",
+                                                contentDescription = stringResource(R.string.cd_add_media),
                                                 tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(28.dp)
                                             )
                                             Spacer(Modifier.height(4.dp))
                                             Text(
-                                                text = "Add",
+                                                text = stringResource(R.string.action_add_media),
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = MaterialTheme.colorScheme.primary
                                             )
@@ -466,6 +488,7 @@ private fun PresetTile(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
+    val mirrorBadge = stringResource(R.string.badge_mirror_short)
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -483,7 +506,7 @@ private fun PresetTile(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Preset $slot",
+                    text = stringResource(R.string.preset_title, slot),
                     style = MaterialTheme.typography.titleSmall,
                     color = titleColor
                 )
@@ -495,7 +518,7 @@ private fun PresetTile(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.BookmarkAdd,
-                            contentDescription = "Save preset $slot",
+                            contentDescription = stringResource(R.string.cd_save_preset, slot),
                             tint = titleColor,
                             modifier = Modifier.size(18.dp)
                         )
@@ -507,7 +530,7 @@ private fun PresetTile(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Clear preset $slot",
+                                contentDescription = stringResource(R.string.cd_clear_preset, slot),
                                 tint = subColor,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -518,10 +541,11 @@ private fun PresetTile(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = if (preset != null) {
-                    "${(preset.zoom * 100f).roundToInt()}% · ${preset.rotationDegrees}°" +
-                        if (preset.mirror) " · M" else ""
+                    val rot = preset.rotationDegrees.roundToInt() % 360
+                    "${(preset.zoom * 100f).roundToInt()}% · $rot°" +
+                        if (preset.mirror) " · $mirrorBadge" else ""
                 } else {
-                    "Empty slot"
+                    stringResource(R.string.preset_empty)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = subColor,
@@ -593,7 +617,7 @@ private fun MediaGridTile(
                         modifier = Modifier.size(12.dp)
                     )
                     Text(
-                        text = "MP4",
+                        text = stringResource(R.string.badge_mp4),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
@@ -612,7 +636,7 @@ private fun MediaGridTile(
         ) {
             Icon(
                 imageVector = Icons.Rounded.Close,
-                contentDescription = "Delete",
+                contentDescription = stringResource(R.string.cd_delete_media),
                 tint = Color.White,
                 modifier = Modifier.size(14.dp)
             )
@@ -628,11 +652,14 @@ fun SettingsTab(
     overlayRunning: Boolean,
     xposedConnected: Boolean,
     scopedPackages: List<String>,
+    currentLanguage: AppLanguage,
     onToggleOverlay: (Boolean) -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onSelectLens: (CameraLensFilter) -> Unit,
     onSelectFps: (Int) -> Unit,
-    onLaunchPackage: (String) -> Unit
+    onLaunchPackage: (String) -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit,
+    onReplayOnboarding: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -644,7 +671,7 @@ fun SettingsTab(
         // Floating Overlay Section
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = "Floating overlay",
+                text = stringResource(R.string.section_floating_overlay),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -662,14 +689,16 @@ fun SettingsTab(
                             tint = MaterialTheme.colorScheme.primary
                         )
                     },
-                    headlineContent = { Text("Floating controller") },
+                    headlineContent = { Text(stringResource(R.string.setting_floating_controller)) },
                     supportingContent = {
                         Text(
-                            if (canDrawOverlays) {
-                                "Control pan, zoom, presets & ON/OFF over camera apps"
-                            } else {
-                                "Overlay permission required to draw over apps"
-                            }
+                            stringResource(
+                                if (canDrawOverlays) {
+                                    R.string.setting_floating_desc_ready
+                                } else {
+                                    R.string.setting_floating_desc_perm
+                                }
+                            )
                         )
                     },
                     trailingContent = {
@@ -680,7 +709,7 @@ fun SettingsTab(
                             )
                         } else {
                             OutlinedButton(onClick = onRequestOverlayPermission) {
-                                Text("Grant")
+                                Text(stringResource(R.string.action_grant))
                             }
                         }
                     }
@@ -693,14 +722,14 @@ fun SettingsTab(
         // Camera Output Section
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                text = "Camera output",
+                text = stringResource(R.string.section_camera_output),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Target lens",
+                    text = stringResource(R.string.label_target_lens),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -713,11 +742,13 @@ fun SettingsTab(
                             shape = SegmentedButtonDefaults.itemShape(index = index, count = lenses.size),
                             label = {
                                 Text(
-                                    text = when (lens) {
-                                        CameraLensFilter.ALL -> "All"
-                                        CameraLensFilter.BACK -> "Back"
-                                        CameraLensFilter.FRONT -> "Front"
-                                    }
+                                    text = stringResource(
+                                        when (lens) {
+                                            CameraLensFilter.ALL -> R.string.lens_all
+                                            CameraLensFilter.BACK -> R.string.lens_back
+                                            CameraLensFilter.FRONT -> R.string.lens_front
+                                        }
+                                    )
                                 )
                             }
                         )
@@ -727,7 +758,7 @@ fun SettingsTab(
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Frame rate",
+                    text = stringResource(R.string.label_frame_rate),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -738,7 +769,7 @@ fun SettingsTab(
                             selected = fps == state.targetFps,
                             onClick = { onSelectFps(fps) },
                             shape = SegmentedButtonDefaults.itemShape(index = index, count = fpsList.size),
-                            label = { Text("$fps FPS") }
+                            label = { Text(stringResource(R.string.fps_option, fps)) }
                         )
                     }
                 }
@@ -755,12 +786,14 @@ fun SettingsTab(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "LSPosed scope",
+                    text = stringResource(R.string.section_lsposed_scope),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = if (xposedConnected) "Active" else "Not active",
+                    text = stringResource(
+                        if (xposedConnected) R.string.lsposed_active else R.string.lsposed_not_active
+                    ),
                     style = MaterialTheme.typography.labelMedium,
                     color = if (xposedConnected) {
                         MaterialTheme.colorScheme.primary
@@ -778,9 +811,9 @@ fun SettingsTab(
                 if (scopedPackages.isEmpty()) {
                     ListItem(
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        headlineContent = { Text("No scoped apps detected") },
+                        headlineContent = { Text(stringResource(R.string.lsposed_no_apps_title)) },
                         supportingContent = {
-                            Text("Enable OpenVCam in LSPosed Manager and select target camera apps.")
+                            Text(stringResource(R.string.lsposed_no_apps_desc))
                         }
                     )
                 } else {
@@ -808,7 +841,7 @@ fun SettingsTab(
                                     FilledTonalIconButton(onClick = { onLaunchPackage(pkg) }) {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Rounded.Launch,
-                                            contentDescription = "Launch $label"
+                                            contentDescription = stringResource(R.string.cd_launch_app, label)
                                         )
                                     }
                                 },
@@ -817,6 +850,73 @@ fun SettingsTab(
                         }
                     }
                 }
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        // App Preferences (Language + Replay Onboarding)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = stringResource(R.string.section_app),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.label_language),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                val langs = AppLanguage.entries
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    langs.forEachIndexed { index, lang ->
+                        SegmentedButton(
+                            selected = lang == currentLanguage,
+                            onClick = { onSelectLanguage(lang) },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = langs.size),
+                            label = {
+                                Text(
+                                    text = stringResource(
+                                        when (lang) {
+                                            AppLanguage.SYSTEM -> R.string.lang_system
+                                            AppLanguage.ENGLISH -> R.string.lang_english
+                                            AppLanguage.TURKISH -> R.string.lang_turkish
+                                        }
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    headlineContent = { Text(stringResource(R.string.setting_replay_tour_title)) },
+                    supportingContent = { Text(stringResource(R.string.setting_replay_tour_desc)) },
+                    trailingContent = {
+                        OutlinedButton(onClick = onReplayOnboarding) {
+                            Text(stringResource(R.string.action_show))
+                        }
+                    },
+                    modifier = Modifier.clickable { onReplayOnboarding() }
+                )
             }
         }
 

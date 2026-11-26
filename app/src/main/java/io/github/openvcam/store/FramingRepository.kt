@@ -25,6 +25,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.UUID
+import kotlin.math.roundToInt
 
 object FramingRepository {
     private const val TAG = "OpenVCam-Repo"
@@ -41,6 +42,7 @@ object FramingRepository {
     const val KEY_HORIZONTAL = "horizontal"
     const val KEY_VERTICAL = "vertical"
     const val KEY_ROTATION = "rotation"
+    const val KEY_ROTATION_FLOAT = "rotation_deg"
     const val KEY_MIRROR = "mirror"
     const val KEY_LENS_FILTER = "lens_filter"
     const val KEY_TARGET_FPS = "target_fps"
@@ -50,6 +52,7 @@ object FramingRepository {
     const val KEY_SPEED = "playback_speed"
     const val KEY_FREEZE = "freeze_frame"
     const val KEY_RESTART_TOKEN = "restart_token"
+    private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
     private const val KEY_LIBRARY_JSON = "library_json"
     private const val KEY_PRESETS_JSON = "presets_json"
     private const val LIBRARY_DIR_NAME = "library"
@@ -72,6 +75,9 @@ object FramingRepository {
 
     private val _scopedPackages = MutableStateFlow<List<String>>(emptyList())
     val scopedPackages: StateFlow<List<String>> = _scopedPackages.asStateFlow()
+
+    private val _onboardingCompleted = MutableStateFlow(true)
+    val onboardingCompleted: StateFlow<Boolean> = _onboardingCompleted.asStateFlow()
 
     @Volatile
     private var initialized = false
@@ -120,6 +126,14 @@ object FramingRepository {
                 .filterValues { it.imagePath == null || File(it.imagePath).isFile }
             _presets.value = loadedPresets
 
+            _onboardingCompleted.value = prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
+
+            val savedRotation = if (prefs.contains(KEY_ROTATION_FLOAT)) {
+                prefs.getFloat(KEY_ROTATION_FLOAT, 0f)
+            } else {
+                prefs.getInt(KEY_ROTATION, 0).toFloat()
+            }
+
             val loaded = FramingState(
                 enabled = prefs.getBoolean(KEY_ENABLED, true),
                 imagePath = validPath ?: loadedLib.firstOrNull()?.filePath,
@@ -131,7 +145,7 @@ object FramingRepository {
                 zoom = prefs.getFloat(KEY_ZOOM, 1.0f),
                 horizontal = prefs.getFloat(KEY_HORIZONTAL, 0.0f),
                 vertical = prefs.getFloat(KEY_VERTICAL, 0.0f),
-                rotationDegrees = prefs.getInt(KEY_ROTATION, 0),
+                rotationDegrees = savedRotation,
                 mirror = prefs.getBoolean(KEY_MIRROR, false),
                 lensFilter = CameraLensFilter.fromName(prefs.getString(KEY_LENS_FILTER, null)),
                 targetFps = prefs.getInt(KEY_TARGET_FPS, 30),
@@ -191,10 +205,18 @@ object FramingRepository {
                 zoom = 1.0f,
                 horizontal = 0.0f,
                 vertical = 0.0f,
-                rotationDegrees = 0,
+                rotationDegrees = 0f,
                 mirror = false
             )
         }
+    }
+
+    fun setOnboardingCompleted(completed: Boolean) {
+        _onboardingCompleted.value = completed
+        val app = appContext ?: return
+        app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_ONBOARDING_COMPLETED, completed)
+            .apply()
     }
 
     fun importMedia(context: Context, uri: Uri): Boolean {
@@ -514,7 +536,8 @@ object FramingRepository {
                 .putFloat(KEY_ZOOM, state.zoom)
                 .putFloat(KEY_HORIZONTAL, state.horizontal)
                 .putFloat(KEY_VERTICAL, state.vertical)
-                .putInt(KEY_ROTATION, state.rotationDegrees)
+                .putFloat(KEY_ROTATION_FLOAT, state.rotationDegrees)
+                .putInt(KEY_ROTATION, state.rotationDegrees.roundToInt())
                 .putBoolean(KEY_MIRROR, state.mirror)
                 .putString(KEY_LENS_FILTER, state.lensFilter.name)
                 .putInt(KEY_TARGET_FPS, state.targetFps)
@@ -601,8 +624,12 @@ object FramingRepository {
             .putFloat(KEY_ZOOM, state.zoom)
             .putFloat(KEY_HORIZONTAL, state.horizontal)
             .putFloat(KEY_VERTICAL, state.vertical)
-            .putInt(KEY_ROTATION, state.rotationDegrees)
+            .putFloat(KEY_ROTATION_FLOAT, state.rotationDegrees)
+            .putInt(KEY_ROTATION, state.rotationDegrees.roundToInt())
             .putBoolean(KEY_MIRROR, state.mirror)
+            .putString(KEY_LENS_FILTER, state.lensFilter.name)
+            .putInt(KEY_TARGET_FPS, state.targetFps)
+            .putString(KEY_MEDIA_TYPE, state.mediaType.name)
             .apply()
     }
 

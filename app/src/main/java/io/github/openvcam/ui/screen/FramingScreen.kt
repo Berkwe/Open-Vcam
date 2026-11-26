@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,24 +48,31 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.openvcam.R
 import io.github.openvcam.model.FramingState
 import io.github.openvcam.overlay.FloatingControlService
 import io.github.openvcam.store.FramingRepository
+import io.github.openvcam.ui.AppLanguage
 import kotlin.math.abs
 
-private enum class AppTab(val label: String, val icon: ImageVector) {
-    STUDIO("Studio", Icons.Rounded.Tune),
-    LIBRARY("Library", Icons.Rounded.Collections),
-    SETTINGS("Settings", Icons.Rounded.Settings)
+private enum class AppTab(@StringRes val labelRes: Int, val icon: ImageVector) {
+    STUDIO(R.string.tab_studio, Icons.Rounded.Tune),
+    LIBRARY(R.string.tab_library, Icons.Rounded.Collections),
+    SETTINGS(R.string.tab_settings, Icons.Rounded.Settings)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FramingScreen() {
+fun FramingScreen(
+    currentLanguage: AppLanguage,
+    onSelectLanguage: (AppLanguage) -> Unit,
+    onReplayOnboarding: () -> Unit
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -137,7 +145,7 @@ fun FramingScreen() {
                 title = {
                     Column {
                         Text(
-                            text = "OpenVCam",
+                            text = stringResource(R.string.app_name),
                             style = MaterialTheme.typography.titleLarge
                         )
                         Row(
@@ -157,11 +165,13 @@ fun FramingScreen() {
                                     )
                             )
                             Text(
-                                text = when {
-                                    !xposedConnected -> "LSPosed inactive"
-                                    state.enabled -> "LSPosed ready"
-                                    else -> "Paused"
-                                },
+                                text = stringResource(
+                                    when {
+                                        !xposedConnected -> R.string.status_lsposed_inactive
+                                        state.enabled -> R.string.status_lsposed_ready
+                                        else -> R.string.status_paused
+                                    }
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -175,7 +185,7 @@ fun FramingScreen() {
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PictureInPictureAlt,
-                            contentDescription = "Floating controller"
+                            contentDescription = stringResource(R.string.cd_floating_controller)
                         )
                     }
                     Spacer(Modifier.width(6.dp))
@@ -194,11 +204,12 @@ fun FramingScreen() {
         bottomBar = {
             NavigationBar {
                 AppTab.entries.forEachIndexed { index, tab ->
+                    val label = stringResource(tab.labelRes)
                     NavigationBarItem(
                         selected = selectedTabIndex == index,
                         onClick = { selectedTabIndex = index },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) }
+                        icon = { Icon(tab.icon, contentDescription = label) },
+                        label = { Text(label) }
                     )
                 }
             }
@@ -217,11 +228,16 @@ fun FramingScreen() {
                     onSelectAspect = { preset ->
                         FramingRepository.update { it.copy(aspectRatio = preset) }
                     },
-                    onTransform = { dx, dy, zoomFactor, viewSize ->
+                    onTransform = { dx, dy, zoomFactor, newRotation, viewSize ->
                         val bmp = activeBitmap ?: return@StudioTab
                         FramingRepository.update { current ->
                             val nextZoom = FramingState.normalizeScale(current.zoom * zoomFactor)
-                            current.copy(zoom = nextZoom).applyDragPixels(
+                            val rotated = if (newRotation != null) {
+                                current.copy(zoom = nextZoom, rotationDegrees = newRotation)
+                            } else {
+                                current.copy(zoom = nextZoom)
+                            }
+                            rotated.applyDragPixels(
                                 dxPx = dx,
                                 dyPx = dy,
                                 viewW = viewSize.width.toFloat(),
@@ -232,15 +248,14 @@ fun FramingScreen() {
                         }
                     },
                     onRotate = {
-                        FramingRepository.update {
-                            it.copy(rotationDegrees = (it.rotationDegrees + 90) % 360)
-                        }
+                        FramingRepository.update { it.rotatedBy90() }
                     },
                     onToggleMirror = {
                         FramingRepository.update { it.copy(mirror = !it.mirror) }
                     },
                     onReset = { FramingRepository.resetFraming() },
                     onZoomChange = { z -> FramingRepository.update { it.copy(zoom = z) } },
+                    onRotationChange = { deg -> FramingRepository.update { it.copy(rotationDegrees = deg) } },
                     onHorizontalChange = { h -> FramingRepository.update { it.copy(horizontal = h) } },
                     onVerticalChange = { v -> FramingRepository.update { it.copy(vertical = v) } },
                     onTogglePlay = {
@@ -293,6 +308,7 @@ fun FramingScreen() {
                     overlayRunning = overlayRunning,
                     xposedConnected = xposedConnected,
                     scopedPackages = scopedPackages,
+                    currentLanguage = currentLanguage,
                     onToggleOverlay = toggleOverlay,
                     onRequestOverlayPermission = requestOverlayPermission,
                     onSelectLens = { lens ->
@@ -306,7 +322,9 @@ fun FramingScreen() {
                         if (launchIntent != null) {
                             context.startActivity(launchIntent)
                         }
-                    }
+                    },
+                    onSelectLanguage = onSelectLanguage,
+                    onReplayOnboarding = onReplayOnboarding
                 )
             }
         }
