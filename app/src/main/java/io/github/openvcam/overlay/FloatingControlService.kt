@@ -1,0 +1,550 @@
+package io.github.openvcam.overlay
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import io.github.openvcam.R
+import io.github.openvcam.model.FramingState
+import io.github.openvcam.store.FramingRepository
+import io.github.openvcam.ui.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Draggable, collapsible floating control bubble & panel that stays above
+ * target camera / QR apps using [WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE].
+ */
+class FloatingControlService : Service() {
+
+    private lateinit var windowManager: WindowManager
+    private lateinit var layoutParams: WindowManager.LayoutParams
+    private var rootContainer: FrameLayout? = null
+    private var bubbleView: TextView? = null
+    private var panelView: LinearLayout? = null
+    private var toggleButton: TextView? = null
+    private var statusText: TextView? = null
+    private var alphaButton: TextView? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private var expanded = false
+    private var alphaIndex = 0
+    private val alphaLevels = floatArrayOf(0.95f, 0.72f, 0.48f)
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        FramingRepository.ensureInitialized(this)
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        startForegroundCompat()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_EXPAND -> {
+                if (rootContainer == null) attachOverlayIfPermitted()
+                setExpanded(true)
+            }
+            ACTION_COLLAPSE -> {
+                if (rootContainer == null) attachOverlayIfPermitted()
+                setExpanded(false)
+            }
+            else -> {
+                if (!attachOverlayIfPermitted()) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+            }
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        mainHandler.removeCallbacksAndMessages(null)
+        rootContainer?.let { view ->
+            runCatching { windowManager.removeView(view) }
+        }
+        rootContainer = null
+        _isRunning.value = false
+        super.onDestroy()
+    }
+
+    private fun startForegroundCompat() {
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Floating Camera Controls",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Active while OpenVCam floating controls are displayed"
+            setShowBadge(false)
+        }
+        nm.createNotificationChannel(channel)
+
+        val openIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val stopIntent = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, FloatingControlService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val notification = Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle("OpenVCam controls active")
+            .setContentText("Tap the floating bubble to frame the live feed")
+            .setContentIntent(openIntent)
+            .addAction(Notification.Action.Builder(null, "Stop", stopIntent).build())
+            .setOngoing(true)
+            .build()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIF_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIF_ID, notification)
+        }
+    }
+
+    private fun attachOverlayIfPermitted(): Boolean {
+        if (!Settings.canDrawOverlays(this)) return false
+        if (rootContainer != null) return true
+
+        val prefs = getSharedPreferences(OVERLAY_PREFS, Context.MODE_PRIVATE)
+        val savedX = prefs.getInt(KEY_X, dp(16))
+        val savedY = prefs.getInt(KEY_Y, dp(180))
+        alphaIndex = prefs.getInt(KEY_ALPHA_IDX, 0).coerceIn(0, alphaLevels.lastIndex)
+
+        layoutParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = savedX
+            y = savedY
+        }
+
+        val container = FrameLayout(this)
+        val bubble = buildBubbleView()
+        val panel = buildPanelView()
+        panel.visibility = View.GONE
+
+        container.addView(bubble)
+        container.addView(panel)
+        container.alpha = alphaLevels[alphaIndex]
+
+        rootContainer = container
+        bubbleView = bubble
+        panelView = panel
+
+        windowManager.addView(container, layoutParams)
+        _isRunning.value = true
+
+        serviceScope.launch {
+            FramingRepository.state.collect { st ->
+                updateUiFromState(st)
+            }
+        }
+        return true
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildBubbleView(): TextView {
+        val size = dp(52)
+        return TextView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(size, size)
+            text = "VC"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xEE0EA5E9.toInt())
+                setStroke(dp(2), 0xFFFFFFFF.toInt())
+            }
+            elevation = dp(6).toFloat()
+            attachDragListener(this, onClick = { setExpanded(true) })
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildPanelView(): LinearLayout {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(0xE60F172A.toInt())
+                setStroke(dp(1), 0xFF334155.toInt())
+            }
+            elevation = dp(8).toFloat()
+        }
+
+        // Header (draggable handle + alpha + collapse + close)
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(2), dp(2), dp(6))
+        }
+        val title = TextView(this).apply {
+            text = "OpenVCam"
+            setTextColor(0xFFF1F5F9.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val alphaBtn = makeMiniHeaderButton("α") {
+            alphaIndex = (alphaIndex + 1) % alphaLevels.size
+            rootContainer?.alpha = alphaLevels[alphaIndex]
+            getSharedPreferences(OVERLAY_PREFS, Context.MODE_PRIVATE)
+                .edit().putInt(KEY_ALPHA_IDX, alphaIndex).apply()
+            updateAlphaLabel()
+        }
+        alphaButton = alphaBtn
+
+        val collapseBtn = makeMiniHeaderButton("—") { setExpanded(false) }
+        val closeBtn = makeMiniHeaderButton("×") { stopSelf() }
+
+        header.addView(title)
+        header.addView(alphaBtn)
+        header.addView(collapseBtn)
+        header.addView(closeBtn)
+        attachDragListener(header, onClick = null)
+        panel.addView(header)
+
+        // Status + ON/OFF toggle row
+        val statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(6))
+        }
+        val toggle = TextView(this).apply {
+            text = "ON"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener {
+                FramingRepository.update { it.copy(enabled = !it.enabled) }
+            }
+        }
+        toggleButton = toggle
+
+        val status = TextView(this).apply {
+            text = "100% • 0°"
+            setTextColor(0xFFCBD5E1.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setPadding(dp(8), 0, 0, 0)
+        }
+        statusText = status
+
+        statusRow.addView(toggle)
+        statusRow.addView(status)
+        panel.addView(statusRow)
+
+        // 3x3 Control Grid: Zoom, Pan (with hold-to-repeat), Rotate, Mirror, Reset
+        val grid = GridLayout(this).apply {
+            columnCount = 3
+            rowCount = 3
+        }
+        grid.addView(makeControlButton("−", repeat = true) {
+            FramingRepository.update { it.copy(zoom = it.zoom - ZOOM_STEP) }
+        })
+        grid.addView(makeControlButton("↑", repeat = true) {
+            FramingRepository.update { it.copy(vertical = it.vertical - PAN_STEP) }
+        })
+        grid.addView(makeControlButton("+", repeat = true) {
+            FramingRepository.update { it.copy(zoom = it.zoom + ZOOM_STEP) }
+        })
+
+        grid.addView(makeControlButton("←", repeat = true) {
+            FramingRepository.update { it.copy(horizontal = it.horizontal - PAN_STEP) }
+        })
+        grid.addView(makeControlButton("◎", repeat = false) {
+            FramingRepository.resetFraming()
+        })
+        grid.addView(makeControlButton("→", repeat = true) {
+            FramingRepository.update { it.copy(horizontal = it.horizontal + PAN_STEP) }
+        })
+
+        grid.addView(makeControlButton("90°", repeat = false) {
+            FramingRepository.update { it.copy(rotationDegrees = (it.rotationDegrees + 90) % 360) }
+        })
+        grid.addView(makeControlButton("↓", repeat = true) {
+            FramingRepository.update { it.copy(vertical = it.vertical + PAN_STEP) }
+        })
+        grid.addView(makeControlButton("⇆", repeat = false) {
+            FramingRepository.update { it.copy(mirror = !it.mirror) }
+        })
+
+        panel.addView(grid)
+
+        // Footer: Open app button
+        val openAppBtn = TextView(this).apply {
+            text = "Open OpenVCam"
+            gravity = Gravity.CENTER
+            setTextColor(0xFF38BDF8.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(8), dp(7), dp(8), dp(7))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(0xFF1E293B.toInt())
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(6)
+            }
+            setOnClickListener {
+                startActivity(
+                    Intent(this@FloatingControlService, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                )
+            }
+        }
+        panel.addView(openAppBtn)
+
+        updateAlphaLabel()
+        return panel
+    }
+
+    private fun makeMiniHeaderButton(label: String, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(0xFFCBD5E1.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            val sz = dp(28)
+            layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
+                marginStart = dp(4)
+            }
+            background = GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setColor(0xFF1E293B.toInt())
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun makeControlButton(label: String, repeat: Boolean, action: () -> Unit): TextView {
+        val btn = TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = Typeface.DEFAULT_BOLD
+            val size = dp(48)
+            val lp = GridLayout.LayoutParams().apply {
+                width = size
+                height = dp(42)
+                setMargins(dp(3), dp(3), dp(3), dp(3))
+            }
+            layoutParams = lp
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(0xFF1E293B.toInt())
+            }
+        }
+
+        if (!repeat) {
+            btn.setOnClickListener { action() }
+            return btn
+        }
+
+        val repeater = object : Runnable {
+            override fun run() {
+                action()
+                mainHandler.postDelayed(this, REPEAT_INTERVAL_MS)
+            }
+        }
+        btn.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.isPressed = true
+                    action()
+                    mainHandler.postDelayed(repeater, REPEAT_INITIAL_DELAY_MS)
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
+                    mainHandler.removeCallbacks(repeater)
+                    true
+                }
+                else -> false
+            }
+        }
+        return btn
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachDragListener(target: View, onClick: (() -> Unit)?) {
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        var startX = 0
+        var startY = 0
+        var downRawX = 0f
+        var downRawY = 0f
+        var moved = false
+
+        target.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = layoutParams.x
+                    startY = layoutParams.y
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - downRawX).roundToInt()
+                    val dy = (event.rawY - downRawY).roundToInt()
+                    if (!moved && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+                        moved = true
+                    }
+                    if (moved) {
+                        layoutParams.x = (startX + dx).coerceAtLeast(0)
+                        layoutParams.y = (startY + dy).coerceAtLeast(0)
+                        rootContainer?.let { runCatching { windowManager.updateViewLayout(it, layoutParams) } }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (moved) {
+                        getSharedPreferences(OVERLAY_PREFS, Context.MODE_PRIVATE).edit()
+                            .putInt(KEY_X, layoutParams.x)
+                            .putInt(KEY_Y, layoutParams.y)
+                            .apply()
+                    } else {
+                        onClick?.invoke()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun setExpanded(expand: Boolean) {
+        expanded = expand
+        bubbleView?.visibility = if (expand) View.GONE else View.VISIBLE
+        panelView?.visibility = if (expand) View.VISIBLE else View.GONE
+        rootContainer?.let { runCatching { windowManager.updateViewLayout(it, layoutParams) } }
+    }
+
+    private fun updateUiFromState(state: FramingState) {
+        val isOn = state.enabled
+        toggleButton?.apply {
+            text = if (isOn) "ON" else "OFF"
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(if (isOn) 0xFF0284C7.toInt() else 0xFF475569.toInt())
+            }
+        }
+        bubbleView?.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(if (isOn) 0xEE0EA5E9.toInt() else 0xEE475569.toInt())
+            setStroke(dp(2), 0xFFFFFFFF.toInt())
+        }
+        val zoomPct = (state.zoom * 100f).roundToInt()
+        val mirrorTag = if (state.mirror) " • M" else ""
+        statusText?.text = "$zoomPct% • ${state.rotationDegrees}°$mirrorTag"
+    }
+
+    private fun updateAlphaLabel() {
+        val pct = (alphaLevels[alphaIndex] * 100f).roundToInt()
+        alphaButton?.contentDescription = "Opacity $pct%"
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).roundToInt()
+
+    companion object {
+        private const val CHANNEL_ID = "openvcam_floating_controls"
+        private const val NOTIF_ID = 1001
+        private const val OVERLAY_PREFS = "openvcam_overlay"
+        private const val KEY_X = "x"
+        private const val KEY_Y = "y"
+        private const val KEY_ALPHA_IDX = "alpha_idx"
+
+        private const val PAN_STEP = 0.04f
+        private const val ZOOM_STEP = 0.10f
+        private const val REPEAT_INITIAL_DELAY_MS = 260L
+        private const val REPEAT_INTERVAL_MS = 60L
+
+        const val ACTION_START = "io.github.openvcam.overlay.START"
+        const val ACTION_STOP = "io.github.openvcam.overlay.STOP"
+        const val ACTION_EXPAND = "io.github.openvcam.overlay.EXPAND"
+        const val ACTION_COLLAPSE = "io.github.openvcam.overlay.COLLAPSE"
+
+        private val _isRunning = MutableStateFlow(false)
+        val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+        fun start(context: Context) {
+            val intent = Intent(context, FloatingControlService::class.java).setAction(ACTION_START)
+            context.startForegroundService(intent)
+        }
+
+        fun stop(context: Context) {
+            val intent = Intent(context, FloatingControlService::class.java).setAction(ACTION_STOP)
+            context.startService(intent)
+        }
+    }
+}

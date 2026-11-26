@@ -1,5 +1,8 @@
 package io.github.openvcam.ui.screen
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,10 +18,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.RotateRight
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.RestartAlt
-import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,15 +36,22 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.openvcam.engine.FrameStreamHost
 import io.github.openvcam.model.FramingState
+import io.github.openvcam.overlay.FloatingControlService
 import io.github.openvcam.store.FramingRepository
 import io.github.openvcam.ui.components.AspectRatioBar
 import io.github.openvcam.ui.components.FramingPreviewCanvas
@@ -50,9 +61,23 @@ import io.github.openvcam.ui.components.FramingSliders
 @Composable
 fun FramingScreen() {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val state by FramingRepository.state.collectAsState()
     val xposedConnected by FramingRepository.xposedServiceConnected.collectAsState()
     val activeStreams by FrameStreamHost.activeStreamCount.collectAsState()
+    val overlayRunning by FloatingControlService.isRunning.collectAsState()
+
+    var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                canDrawOverlays = Settings.canDrawOverlays(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val activeBitmap = remember(state.imagePath, state.imageVersion) {
         FramingRepository.getActiveBitmap(context)
@@ -174,7 +199,12 @@ fun FramingScreen() {
                         }
                     },
                     label = { Text("${state.rotationDegrees}°") },
-                    leadingIcon = { Icon(Icons.Outlined.RotateRight, contentDescription = "Rotate") }
+                    leadingIcon = {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.RotateRight,
+                            contentDescription = "Rotate"
+                        )
+                    }
                 )
 
                 FilterChip(
@@ -185,6 +215,73 @@ fun FramingScreen() {
                     label = { Text("Mirror") },
                     leadingIcon = { Icon(Icons.Outlined.Flip, contentDescription = "Mirror") }
                 )
+            }
+
+            // Floating Controller card
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PictureInPictureAlt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Floating controller",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = if (canDrawOverlays) {
+                                    "Control pan, zoom & ON/OFF over camera apps"
+                                } else {
+                                    "Overlay permission required"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    if (canDrawOverlays) {
+                        Switch(
+                            checked = overlayRunning,
+                            onCheckedChange = { wantOn ->
+                                if (wantOn) {
+                                    FloatingControlService.start(context)
+                                } else {
+                                    FloatingControlService.stop(context)
+                                }
+                            }
+                        )
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                context.startActivity(intent)
+                            }
+                        ) {
+                            Text("Grant")
+                        }
+                    }
+                }
             }
 
             // Zoom, Horizontal, Vertical sliders

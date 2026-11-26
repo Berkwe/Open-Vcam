@@ -142,30 +142,37 @@ class LocalSurfaceFeeder(
             while (running.get() && surface.isValid) {
                 val state = RemoteConfigBridge.currentState
                 val src = if (state.enabled) RemoteConfigBridge.getActiveBitmap() else null
-                if (src != null) {
-                    if (useEgl) {
-                        val (sw, sh) = renderer.querySurfaceSize()
-                        val w = if (sw > 0) sw else requestedWidth.coerceAtLeast(640)
-                        val h = if (sh > 0) sh else requestedHeight.coerceAtLeast(480)
-                        val key = stateKey(state, w, h)
-                        if (cacheBitmap == null || lastW != w || lastH != h || lastHash != key) {
-                            cacheBitmap?.recycle()
-                            cacheBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                            state.drawToCanvas(Canvas(cacheBitmap!!), src, w, h)
-                            lastW = w
-                            lastH = h
-                            lastHash = key
+                if (useEgl) {
+                    val (sw, sh) = renderer.querySurfaceSize()
+                    val w = if (sw > 0) sw else requestedWidth.coerceAtLeast(640)
+                    val h = if (sh > 0) sh else requestedHeight.coerceAtLeast(480)
+                    val key = if (src != null) stateKey(state, w, h) else (-1L * w * 31L - h)
+                    if (cacheBitmap == null || lastW != w || lastH != h || lastHash != key) {
+                        cacheBitmap?.recycle()
+                        cacheBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        val c = Canvas(cacheBitmap!!)
+                        if (src != null) {
+                            state.drawToCanvas(c, src, w, h)
+                        } else {
+                            c.drawColor(android.graphics.Color.BLACK)
                         }
-                        if (!renderer.render(cacheBitmap!!, key)) {
-                            break
-                        }
-                    } else {
-                        val canvas = runCatching { surface.lockCanvas(null) }.getOrNull() ?: break
-                        try {
+                        lastW = w
+                        lastH = h
+                        lastHash = key
+                    }
+                    if (!renderer.render(cacheBitmap!!, key)) {
+                        break
+                    }
+                } else {
+                    val canvas = runCatching { surface.lockCanvas(null) }.getOrNull() ?: break
+                    try {
+                        if (src != null) {
                             state.drawToCanvas(canvas, src, canvas.width, canvas.height)
-                        } finally {
-                            runCatching { surface.unlockCanvasAndPost(canvas) }
+                        } else {
+                            canvas.drawColor(android.graphics.Color.BLACK)
                         }
+                    } finally {
+                        runCatching { surface.unlockCanvasAndPost(canvas) }
                     }
                 }
                 Thread.sleep(FRAME_INTERVAL_MS)
