@@ -18,9 +18,9 @@ Open-source Android virtual camera powered by **Kotlin**, **Jetpack Compose (Mat
 ## Architecture
 
 - **UI (`ui/`)**: Jetpack Compose Material 3 with shared `FramingState` transformation math (`drawToCanvas`) ensuring pixel-accurate parity between preview and camera output.
-- **IPC (`ipc/`)**: Exported `VirtualCameraProvider` (`content://io.github.openvcam.stream`) transfers target `Surface` handles and lifecycle death tokens cleanly across processes.
-- **Render Engine (`engine/`)**: `FrameStreamHost`, `EglSurfaceRenderer` (EGL14/GLES20), and `YuvJpegConverter` (`YUV_420_888`, `NV21`, `JPEG`).
-- **LSPosed Module (`xposed/`)**: `VirtualCameraModule` (`libXposed` API 101/102), `Camera2Hook`, `Camera1Hook`, and `StreamClient`.
+- **IPC (`store/` & `xposed/RemoteConfigBridge.kt`)**: Uses modern `libXposed` `RemotePreferences` + `RemoteFile` (`io.github.libxposed:service:102.0.0`) so framing changes and images sync across processes in real time without Android 11+ package-visibility issues.
+- **Render Engine (`engine/` & `xposed/LocalSurfaceFeeder.kt`)**: Pure-Kotlin `EglSurfaceRenderer` (EGL14/GLES20) for preview surfaces, plus `ImageWriter` + `YuvJpegConverter` (`YUV_420_888`, `NV21`, `JPEG`) for QR scanners, CameraX `ImageAnalysis`, and still capture.
+- **LSPosed Module (`xposed/`)**: `VirtualCameraModule` (`libXposed` API 101/102), `Camera2Hook`, and `Camera1Hook`.
 
 ## Build
 

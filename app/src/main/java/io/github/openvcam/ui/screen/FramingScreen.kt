@@ -51,6 +51,7 @@ import io.github.openvcam.ui.components.FramingSliders
 fun FramingScreen() {
     val context = LocalContext.current
     val state by FramingRepository.state.collectAsState()
+    val xposedConnected by FramingRepository.xposedServiceConnected.collectAsState()
     val activeStreams by FrameStreamHost.activeStreamCount.collectAsState()
 
     val activeBitmap = remember(state.imagePath, state.imageVersion) {
@@ -78,13 +79,13 @@ fun FramingScreen() {
                     Column {
                         Text("Frame image", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            text = if (activeStreams > 0) {
-                                "Output framing • Live ($activeStreams)"
-                            } else {
-                                "Output framing"
+                            text = when {
+                                activeStreams > 0 -> "Output framing • Live ($activeStreams)"
+                                xposedConnected -> "Output framing • LSPosed ready"
+                                else -> "Output framing"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (activeStreams > 0) {
+                            color = if (activeStreams > 0 || xposedConnected) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant

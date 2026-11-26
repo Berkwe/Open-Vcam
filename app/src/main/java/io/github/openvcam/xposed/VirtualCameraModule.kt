@@ -18,6 +18,7 @@ class VirtualCameraModule : XposedModule() {
         if (param.packageName == SELF_PACKAGE || param.packageName == "android") return
 
         log(Log.INFO, TAG, "Installing virtual camera hooks for ${param.packageName}")
+        RemoteConfigBridge.init(this)
         Camera2Hook.install(this)
         Camera1Hook.install(this)
     }

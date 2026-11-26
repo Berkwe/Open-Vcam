@@ -1,0 +1,198 @@
+package io.github.openvcam.xposed
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.ImageFormat
+import android.media.ImageWriter
+import android.util.Log
+import android.view.Surface
+import io.github.openvcam.engine.EglSurfaceRenderer
+import io.github.openvcam.engine.YuvJpegConverter
+import io.github.openvcam.model.FramingState
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Feeds a single target camera [Surface] directly inside the hooked process
+ * using [RemoteConfigBridge]'s live framing state and remote bitmap.
+ */
+class LocalSurfaceFeeder(
+    private val surface: Surface,
+    private val requestedWidth: Int,
+    private val requestedHeight: Int,
+    private val format: Int
+) {
+    private val running = AtomicBoolean(false)
+    private var worker: Thread? = null
+
+    fun start() {
+        if (!running.compareAndSet(false, true)) return
+        worker = Thread(::loop, "OpenVCam-Feed-$format").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    fun stop() {
+        if (!running.compareAndSet(true, false)) return
+        worker?.interrupt()
+        worker = null
+    }
+
+    private fun loop() {
+        when (format) {
+            ImageFormat.YUV_420_888 -> runYuvLoop()
+            ImageFormat.JPEG -> runJpegLoop()
+            else -> runPreviewLoop()
+        }
+    }
+
+    private fun runYuvLoop() {
+        val writer = runCatching { ImageWriter.newInstance(surface, 3) }.getOrNull()
+        if (writer == null) {
+            Log.w(TAG, "ImageWriter unavailable for YUV surface, falling back to EGL")
+            runPreviewLoop()
+            return
+        }
+        var cacheBitmap: Bitmap? = null
+        var lastHash = Long.MIN_VALUE
+        var lastW = 0
+        var lastH = 0
+        try {
+            while (running.get() && surface.isValid) {
+                val state = RemoteConfigBridge.currentState
+                val src = if (state.enabled) RemoteConfigBridge.getActiveBitmap() else null
+                if (src != null) {
+                    val image = runCatching { writer.dequeueInputImage() }.getOrNull()
+                    if (image != null) {
+                        try {
+                            val w = image.width
+                            val h = image.height
+                            val key = stateKey(state, w, h)
+                            if (cacheBitmap == null || lastW != w || lastH != h || lastHash != key) {
+                                cacheBitmap?.recycle()
+                                cacheBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                                state.drawToCanvas(Canvas(cacheBitmap!!), src, w, h)
+                                lastW = w
+                                lastH = h
+                                lastHash = key
+                            }
+                            YuvJpegConverter.writeBitmapToYuv420888(cacheBitmap!!, image)
+                            image.timestamp = System.nanoTime()
+                            writer.queueInputImage(image)
+                        } catch (t: Throwable) {
+                            runCatching { image.close() }
+                            Log.w(TAG, "YUV write failed: ${t.message}")
+                        }
+                    }
+                }
+                Thread.sleep(FRAME_INTERVAL_MS)
+            }
+        } catch (_: InterruptedException) {
+            // shutdown
+        } finally {
+            cacheBitmap?.recycle()
+            runCatching { writer.close() }
+        }
+    }
+
+    private fun runJpegLoop() {
+        val writer = runCatching { ImageWriter.newInstance(surface, 2) }.getOrNull() ?: return
+        try {
+            while (running.get() && surface.isValid) {
+                val state = RemoteConfigBridge.currentState
+                val src = if (state.enabled) RemoteConfigBridge.getActiveBitmap() else null
+                if (src != null) {
+                    val image = runCatching { writer.dequeueInputImage() }.getOrNull()
+                    if (image != null) {
+                        try {
+                            val w = if (requestedWidth > 0) requestedWidth else image.width.coerceAtLeast(640)
+                            val h = if (requestedHeight > 0) requestedHeight else image.height.coerceAtLeast(480)
+                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            state.drawToCanvas(Canvas(bmp), src, w, h)
+                            val jpeg = YuvJpegConverter.bitmapToJpeg(bmp)
+                            bmp.recycle()
+                            val buf = image.planes[0].buffer
+                            buf.rewind()
+                            buf.put(jpeg, 0, jpeg.size.coerceAtMost(buf.remaining()))
+                            image.timestamp = System.nanoTime()
+                            writer.queueInputImage(image)
+                        } catch (t: Throwable) {
+                            runCatching { image.close() }
+                        }
+                    }
+                }
+                Thread.sleep(100L)
+            }
+        } catch (_: InterruptedException) {
+            // shutdown
+        } finally {
+            runCatching { writer.close() }
+        }
+    }
+
+    private fun runPreviewLoop() {
+        val renderer = EglSurfaceRenderer(surface)
+        val useEgl = renderer.init()
+        Log.i(TAG, "Preview feeder started: useEgl=$useEgl req=${requestedWidth}x${requestedHeight}")
+        var cacheBitmap: Bitmap? = null
+        var lastHash = Long.MIN_VALUE
+        var lastW = 0
+        var lastH = 0
+        try {
+            while (running.get() && surface.isValid) {
+                val state = RemoteConfigBridge.currentState
+                val src = if (state.enabled) RemoteConfigBridge.getActiveBitmap() else null
+                if (src != null) {
+                    if (useEgl) {
+                        val (sw, sh) = renderer.querySurfaceSize()
+                        val w = if (sw > 0) sw else requestedWidth.coerceAtLeast(640)
+                        val h = if (sh > 0) sh else requestedHeight.coerceAtLeast(480)
+                        val key = stateKey(state, w, h)
+                        if (cacheBitmap == null || lastW != w || lastH != h || lastHash != key) {
+                            cacheBitmap?.recycle()
+                            cacheBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            state.drawToCanvas(Canvas(cacheBitmap!!), src, w, h)
+                            lastW = w
+                            lastH = h
+                            lastHash = key
+                        }
+                        if (!renderer.render(cacheBitmap!!, key)) {
+                            break
+                        }
+                    } else {
+                        val canvas = runCatching { surface.lockCanvas(null) }.getOrNull() ?: break
+                        try {
+                            state.drawToCanvas(canvas, src, canvas.width, canvas.height)
+                        } finally {
+                            runCatching { surface.unlockCanvasAndPost(canvas) }
+                        }
+                    }
+                }
+                Thread.sleep(FRAME_INTERVAL_MS)
+            }
+        } catch (_: InterruptedException) {
+            // shutdown
+        } finally {
+            cacheBitmap?.recycle()
+            renderer.release()
+        }
+    }
+
+    private fun stateKey(s: FramingState, w: Int, h: Int): Long {
+        var res = s.imageVersion
+        res = 31 * res + s.aspectRatio.ordinal
+        res = 31 * res + s.zoom.toBits()
+        res = 31 * res + s.horizontal.toBits()
+        res = 31 * res + s.vertical.toBits()
+        res = 31 * res + s.rotationDegrees
+        res = 31 * res + (if (s.mirror) 1 else 0)
+        res = 31 * res + w
+        res = 31 * res + h
+        return res
+    }
+
+    companion object {
+        private const val TAG = "OpenVCam-Feeder"
+        private const val FRAME_INTERVAL_MS = 33L
+    }
+}

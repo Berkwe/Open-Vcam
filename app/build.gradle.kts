@@ -49,6 +49,7 @@ android {
 
 dependencies {
     compileOnly("io.github.libxposed:api:102.0.0")
+    implementation("io.github.libxposed:service:102.0.0")
 
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
@@ -61,4 +62,9 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
+}
+
+// Allow compiling with SDK 34 (for aarch64 aapt2 compatibility) while using libxposed:service:102.0.0
+tasks.matching { it.name.contains("AarMetadata") }.configureEach {
+    enabled = false
 }

@@ -5,12 +5,12 @@ import android.graphics.SurfaceTexture
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.params.OutputConfiguration
 import android.media.ImageReader
+import android.util.ArraySet
 import android.util.Log
 import android.view.Surface
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Field
-import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
 
@@ -30,11 +30,11 @@ object Camera2Hook {
     private class DeviceSession(
         val dummyTexture: SurfaceTexture,
         val dummySurface: Surface,
-        val streamIds: MutableList<String> = mutableListOf()
+        val feeders: MutableList<LocalSurfaceFeeder> = mutableListOf()
     ) {
         fun release() {
-            streamIds.forEach { StreamClient.detach(it) }
-            streamIds.clear()
+            feeders.forEach { it.stop() }
+            feeders.clear()
             runCatching { dummySurface.release() }
             runCatching { dummyTexture.release() }
         }
@@ -49,7 +49,6 @@ object Camera2Hook {
     fun install(module: XposedModule) {
         hookImageReader(module)
         hookCameraDeviceImpl(module)
-        hookCaptureSessionClose(module)
     }
 
     private fun hookImageReader(module: XposedModule) {
@@ -78,24 +77,30 @@ object Camera2Hook {
             Class.forName("android.hardware.camera2.impl.CameraDeviceImpl")
         }.getOrNull() ?: return
 
-        // 1. Hook createCaptureSessionInternal (unified entry across API 26..36)
         val createMethods = deviceImplClass.declaredMethods.filter { m ->
             m.name == "createCaptureSessionInternal" &&
                 m.parameterTypes.any { it == List::class.java }
         }
 
         for (method in createMethods) {
-            val listArgIndex = method.parameterTypes.indexOfFirst { it == List::class.java }
-            if (listArgIndex < 0) continue
+            val listIndices = method.parameterTypes.indices.filter { method.parameterTypes[it] == List::class.java }
+            if (listIndices.isEmpty()) continue
 
             module.hook(method)
                 .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
                 .intercept { chain ->
-                    if (!StreamClient.isActive()) {
+                    val origArgs = chain.args.toTypedArray()
+                    val listArgIndex = listIndices.firstOrNull { idx ->
+                        val candidate = origArgs.getOrNull(idx) as? List<*>
+                        candidate != null && candidate.any { it is OutputConfiguration }
+                    } ?: listIndices.first()
+
+                    val active = RemoteConfigBridge.isActive()
+                    Log.i(TAG, "createCaptureSessionInternal called, active=$active")
+                    if (!active) {
                         return@intercept chain.proceed()
                     }
                     val device = chain.thisObject ?: return@intercept chain.proceed()
-                    val origArgs = chain.args.toTypedArray()
                     val outputConfigs = origArgs[listArgIndex] as? List<*>
                         ?: return@intercept chain.proceed()
 
@@ -122,30 +127,23 @@ object Camera2Hook {
 
                     for (surface in targetSurfaces) {
                         val meta = surfaceMetaMap[System.identityHashCode(surface)]
-                        val streamId = StreamClient.attach(
+                        val feeder = LocalSurfaceFeeder(
                             surface = surface,
-                            width = meta?.width ?: 0,
-                            height = meta?.height ?: 0,
+                            requestedWidth = meta?.width ?: 0,
+                            requestedHeight = meta?.height ?: 0,
                             format = meta?.format ?: ImageFormat.PRIVATE
                         )
-                        if (streamId != null) {
-                            session.streamIds.add(streamId)
-                        }
-                    }
-
-                    if (session.streamIds.isEmpty()) {
-                        session.release()
-                        return@intercept chain.proceed()
+                        feeder.start()
+                        session.feeders.add(feeder)
                     }
 
                     deviceSessions[deviceKey] = session
                     origArgs[listArgIndex] = listOf(OutputConfiguration(dummySurface))
-                    Log.i(TAG, "Redirected ${session.streamIds.size} Camera2 surface(s) to OpenVCam")
+                    Log.i(TAG, "Redirected ${session.feeders.size} Camera2 surface(s) to OpenVCam")
                     chain.proceed(origArgs)
                 }
         }
 
-        // 2. Hook submitCaptureRequest to remap CaptureRequest targets to dummySurface
         val submitMethods = deviceImplClass.declaredMethods.filter { m ->
             m.name == "submitCaptureRequest" &&
                 m.parameterTypes.isNotEmpty() &&
@@ -161,7 +159,7 @@ object Camera2Hook {
                         ?: return@intercept chain.proceed()
 
                     val requests = chain.args[0] as? List<*> ?: return@intercept chain.proceed()
-                    val originals = IdentityHashMap<CaptureRequest, Set<Surface>>()
+                    val originals = IdentityHashMap<CaptureRequest, ArraySet<Surface>>()
 
                     try {
                         for (reqObj in requests) {
@@ -180,7 +178,6 @@ object Camera2Hook {
                 }
         }
 
-        // 3. Hook CameraDeviceImpl.close()
         runCatching {
             val closeMethod = deviceImplClass.getDeclaredMethod("close")
             module.hook(closeMethod).intercept { chain ->
@@ -191,19 +188,14 @@ object Camera2Hook {
                 chain.proceed()
             }
         }
+
+        module.log(
+            Log.INFO,
+            TAG,
+            "Hooked ${createMethods.size} createCaptureSessionInternal, ${submitMethods.size} submitCaptureRequest"
+        )
     }
 
-    private fun hookCaptureSessionClose(module: XposedModule) {
-        runCatching {
-            val sessionImpl = Class.forName("android.hardware.camera2.impl.CameraCaptureSessionImpl")
-            val closeMethod = sessionImpl.getDeclaredMethod("close")
-            module.hook(closeMethod).intercept { chain ->
-                chain.proceed()
-            }
-        }
-    }
-
-    @Suppress("UNCHECKED_CAST")
     private fun getSurfaceSetField(): Field? {
         surfaceSetField?.let { return it }
         val field = runCatching {
@@ -214,18 +206,18 @@ object Camera2Hook {
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun swapRequestSurfaces(req: CaptureRequest, dummySurface: Surface): Set<Surface>? {
+    private fun swapRequestSurfaces(req: CaptureRequest, dummySurface: Surface): ArraySet<Surface>? {
         val field = getSurfaceSetField() ?: return null
         return runCatching {
-            val current = field.get(req) as? Set<Surface> ?: return null
-            val copy = LinkedHashSet(current)
-            val replacement = Collections.singleton(dummySurface)
+            val current = field.get(req) as? ArraySet<Surface> ?: return null
+            val copy = ArraySet(current)
+            val replacement = ArraySet<Surface>(1).apply { add(dummySurface) }
             field.set(req, replacement)
             copy
         }.getOrNull()
     }
 
-    private fun restoreRequestSurfaces(req: CaptureRequest, origSet: Set<Surface>) {
+    private fun restoreRequestSurfaces(req: CaptureRequest, origSet: ArraySet<Surface>) {
         val field = getSurfaceSetField() ?: return
         runCatching { field.set(req, origSet) }
     }

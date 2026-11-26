@@ -1,7 +1,6 @@
 package io.github.openvcam.xposed
 
 import android.app.Application
-import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.util.Log
@@ -22,10 +21,20 @@ object StreamClient {
     }.getOrNull()
 
     private fun callProvider(method: String, arg: String? = null, extras: Bundle? = null): Bundle? {
-        val app = currentApplication() ?: return null
+        val app = currentApplication()
+        if (app == null) {
+            Log.w(TAG, "currentApplication() is null for method=$method")
+            return null
+        }
         val client = runCatching {
             app.contentResolver.acquireUnstableContentProviderClient(VirtualCameraContract.CONTENT_URI)
-        }.getOrNull() ?: return null
+        }.onFailure {
+            Log.w(TAG, "acquireUnstableContentProviderClient failed: ${it.message}")
+        }.getOrNull()
+        if (client == null) {
+            Log.w(TAG, "Provider client is null for ${VirtualCameraContract.CONTENT_URI} from ${app.packageName}")
+            return null
+        }
         return try {
             client.call(method, arg, extras)
         } catch (t: Throwable) {
@@ -38,8 +47,10 @@ object StreamClient {
 
     fun isActive(): Boolean {
         val res = callProvider(VirtualCameraContract.METHOD_STATUS) ?: return false
-        return res.getBoolean(VirtualCameraContract.RESULT_ENABLED, false) &&
-            res.getBoolean(VirtualCameraContract.RESULT_HAS_IMAGE, false)
+        val enabled = res.getBoolean(VirtualCameraContract.RESULT_ENABLED, false)
+        val hasImage = res.getBoolean(VirtualCameraContract.RESULT_HAS_IMAGE, false)
+        Log.i(TAG, "isActive: enabled=$enabled hasImage=$hasImage")
+        return enabled && hasImage
     }
 
     fun attach(surface: Surface, width: Int, height: Int, format: Int): String? {

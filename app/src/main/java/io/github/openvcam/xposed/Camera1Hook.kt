@@ -24,7 +24,7 @@ object Camera1Hook {
         var targetSurface: Surface? = null
         var ownsTargetSurface: Boolean = false
         var dummyTexture: SurfaceTexture? = null
-        var streamId: String? = null
+        var feeder: LocalSurfaceFeeder? = null
         var previewCallback: Camera.PreviewCallback? = null
         var oneShotCallback: Camera.PreviewCallback? = null
         var callbackBuffer: ByteArray? = null
@@ -35,8 +35,8 @@ object Camera1Hook {
             running.set(false)
             callbackThread?.interrupt()
             callbackThread = null
-            streamId?.let { StreamClient.detach(it) }
-            streamId = null
+            feeder?.stop()
+            feeder = null
             dummyTexture?.let { runCatching { it.release() } }
             dummyTexture = null
         }
@@ -132,7 +132,7 @@ object Camera1Hook {
                 .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
                 .intercept { chain ->
                     val cam = chain.thisObject as? Camera ?: return@intercept chain.proceed()
-                    if (!StreamClient.isActive()) {
+                    if (!RemoteConfigBridge.isActive()) {
                         return@intercept chain.proceed()
                     }
                     val st = stateFor(cam)
@@ -145,7 +145,7 @@ object Camera1Hook {
                         val size = runCatching { cam.parameters.previewSize }.getOrNull()
                         val w = size?.width ?: 1280
                         val h = size?.height ?: 720
-                        st.streamId = StreamClient.attach(target, w, h, ImageFormat.PRIVATE)
+                        st.feeder = LocalSurfaceFeeder(target, w, h, ImageFormat.PRIVATE).apply { start() }
                         st.running.set(true)
                         startCallbackFeeder(cam, st, w, h)
                         Log.i(TAG, "Redirected Camera1 preview (${w}x${h}) to OpenVCam")
@@ -172,11 +172,10 @@ object Camera1Hook {
                 }
         }
 
-        // takePicture(ShutterCallback, PictureCallback raw, PictureCallback postview, PictureCallback jpeg)
         for (m in camClass.declaredMethods.filter { it.name == "takePicture" }) {
             module.hook(m).intercept { chain ->
                 val cam = chain.thisObject as? Camera ?: return@intercept chain.proceed()
-                if (!StreamClient.isActive()) return@intercept chain.proceed()
+                if (!RemoteConfigBridge.isActive()) return@intercept chain.proceed()
 
                 val args = chain.args
                 val shutter = args.getOrNull(0) as? Camera.ShutterCallback
@@ -186,7 +185,7 @@ object Camera1Hook {
                     val w = picSize?.width ?: 1280
                     val h = picSize?.height ?: 720
                     Thread {
-                        val bytes = StreamClient.renderJpeg(w, h)
+                        val bytes = RemoteConfigBridge.renderJpeg(w, h)
                         mainHandler.post {
                             runCatching { shutter?.onShutter() }
                             if (bytes != null) {
@@ -208,7 +207,7 @@ object Camera1Hook {
                     val cb = st.previewCallback
                     val oneShot = st.oneShotCallback
                     if (cb != null || oneShot != null) {
-                        val nv21 = StreamClient.renderNv21(w, h)
+                        val nv21 = RemoteConfigBridge.renderNv21(w, h)
                         if (nv21 != null) {
                             mainHandler.post {
                                 if (oneShot != null) {
@@ -227,10 +226,10 @@ object Camera1Hook {
                             }
                         }
                     }
-                    Thread.sleep(66L) // ~15 FPS for NV21 callbacks
+                    Thread.sleep(66L)
                 }
             } catch (_: InterruptedException) {
-                // normal shutdown
+                // shutdown
             }
         }, "OpenVCam-Cam1CB").apply {
             isDaemon = true
