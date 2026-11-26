@@ -10,12 +10,12 @@ import io.github.openvcam.engine.YuvJpegConverter
 import io.github.openvcam.model.AspectRatioPreset
 import io.github.openvcam.model.CameraLensFilter
 import io.github.openvcam.model.FramingState
+import io.github.openvcam.model.MediaType
 import io.github.openvcam.store.FramingRepository
 
 /**
- * Reads live framing configuration and the active image inside the hooked target app
- * directly via libXposed's RemotePreferences and RemoteFile APIs — bypassing Android 11+
- * package visibility restrictions with zero extra permissions.
+ * Reads live framing configuration and the active image/video inside the hooked target app
+ * directly via libXposed's RemotePreferences and RemoteFile APIs.
  */
 object RemoteConfigBridge {
     private const val TAG = "OpenVCam-Bridge"
@@ -25,6 +25,9 @@ object RemoteConfigBridge {
 
     @Volatile
     private var remotePrefs: SharedPreferences? = null
+
+    @Volatile
+    private var videoDecoder: VideoFrameDecoder? = null
 
     @Volatile
     var currentState: FramingState = FramingState(enabled = false)
@@ -42,6 +45,7 @@ object RemoteConfigBridge {
 
     fun init(module: XposedModule) {
         moduleRef = module
+        videoDecoder = VideoFrameDecoder(module)
         runCatching {
             val prefs = module.getRemotePreferences(FramingRepository.REMOTE_PREFS_GROUP)
             remotePrefs = prefs
@@ -50,7 +54,7 @@ object RemoteConfigBridge {
             module.log(
                 Log.INFO,
                 TAG,
-                "RemotePrefs initialized: enabled=${currentState.enabled} ver=${currentState.imageVersion}"
+                "RemotePrefs initialized: enabled=${currentState.enabled} type=${currentState.mediaType} ver=${currentState.imageVersion}"
             )
         }.onFailure {
             module.log(Log.WARN, TAG, "Failed to init RemotePreferences: ${it.message}")
@@ -67,6 +71,21 @@ object RemoteConfigBridge {
     fun getActiveBitmap(): Bitmap? {
         val st = currentState
         if (st.imageVersion <= 0L) return null
+
+        if (st.mediaType == MediaType.VIDEO) {
+            val dec = videoDecoder
+            if (dec != null) {
+                dec.ensureRunning(st.imageVersion)
+                val videoFrame = dec.latestFrame
+                if (videoFrame != null && !videoFrame.isRecycled) {
+                    return videoFrame
+                }
+            }
+            // Fallback to synced first-frame thumbnail until decoder produces frame 1
+        } else {
+            videoDecoder?.stop()
+        }
+
         val bmp = cachedBitmap
         if (bmp != null && !bmp.isRecycled && cachedVersion == st.imageVersion) {
             return bmp
@@ -127,7 +146,13 @@ object RemoteConfigBridge {
             rotationDegrees = prefs.getInt(FramingRepository.KEY_ROTATION, 0),
             mirror = prefs.getBoolean(FramingRepository.KEY_MIRROR, false),
             lensFilter = CameraLensFilter.fromName(prefs.getString(FramingRepository.KEY_LENS_FILTER, null)),
-            targetFps = prefs.getInt(FramingRepository.KEY_TARGET_FPS, 30)
+            targetFps = prefs.getInt(FramingRepository.KEY_TARGET_FPS, 30),
+            mediaType = MediaType.fromName(prefs.getString(FramingRepository.KEY_MEDIA_TYPE, null)),
+            playing = prefs.getBoolean(FramingRepository.KEY_PLAYING, true),
+            loop = prefs.getBoolean(FramingRepository.KEY_LOOP, true),
+            playbackSpeed = prefs.getFloat(FramingRepository.KEY_SPEED, 1.0f),
+            freezeFrame = prefs.getBoolean(FramingRepository.KEY_FREEZE, false),
+            restartToken = prefs.getLong(FramingRepository.KEY_RESTART_TOKEN, 0L)
         ).clamped()
     }
 }

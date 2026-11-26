@@ -51,6 +51,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.openvcam.engine.FrameStreamHost
 import io.github.openvcam.model.FramingState
+import io.github.openvcam.model.MediaType
 import io.github.openvcam.overlay.FloatingControlService
 import io.github.openvcam.store.FramingRepository
 import io.github.openvcam.ui.components.AspectRatioBar
@@ -90,17 +91,17 @@ fun FramingScreen() {
         FramingRepository.getActiveBitmap(context)
     }
 
-    val photoPicker = rememberLauncherForActivityResult(
+    val mediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            FramingRepository.importImage(context, uri)
+            FramingRepository.importMedia(context, uri)
         }
     }
 
     val launchPicker = {
-        photoPicker.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        mediaPicker.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
         )
     }
 
@@ -196,7 +197,7 @@ fun FramingScreen() {
                 ) {
                     Icon(Icons.Outlined.PhotoLibrary, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text(if (activeBitmap == null) "Select image" else "Change image")
+                    Text(if (activeBitmap == null) "Select media" else "Change media")
                 }
 
                 AssistChip(
@@ -222,6 +223,70 @@ fun FramingScreen() {
                     label = { Text("Mirror") },
                     leadingIcon = { Icon(Icons.Outlined.Flip, contentDescription = "Mirror") }
                 )
+            }
+
+            // Video playback controls (shown when active source is a video)
+            if (state.mediaType == MediaType.VIDEO) {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = state.playing,
+                            onClick = {
+                                FramingRepository.update(clearPresetHighlight = false) {
+                                    it.copy(playing = !it.playing)
+                                }
+                            },
+                            label = { Text(if (state.playing) "Pause" else "Play") }
+                        )
+                        AssistChip(
+                            onClick = {
+                                FramingRepository.update(clearPresetHighlight = false) {
+                                    it.copy(restartToken = it.restartToken + 1L, playing = true)
+                                }
+                            },
+                            label = { Text("Restart") }
+                        )
+                        FilterChip(
+                            selected = state.loop,
+                            onClick = {
+                                FramingRepository.update(clearPresetHighlight = false) {
+                                    it.copy(loop = !it.loop)
+                                }
+                            },
+                            label = { Text("Loop") }
+                        )
+                        AssistChip(
+                            onClick = {
+                                val speeds = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
+                                val idx = speeds.indexOfFirst { kotlin.math.abs(it - state.playbackSpeed) < 0.05f }
+                                val next = speeds[(idx + 1) % speeds.size]
+                                FramingRepository.update(clearPresetHighlight = false) {
+                                    it.copy(playbackSpeed = next)
+                                }
+                            },
+                            label = { Text("${state.playbackSpeed}×") }
+                        )
+                        FilterChip(
+                            selected = state.freezeFrame,
+                            onClick = {
+                                FramingRepository.update(clearPresetHighlight = false) {
+                                    it.copy(freezeFrame = !it.freezeFrame)
+                                }
+                            },
+                            label = { Text("Freeze") }
+                        )
+                    }
+                }
             }
 
             // Floating Controller card

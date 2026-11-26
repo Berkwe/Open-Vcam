@@ -30,14 +30,21 @@ data class FramingState(
     val rotationDegrees: Int = 0,
     val mirror: Boolean = false,
     val lensFilter: CameraLensFilter = CameraLensFilter.ALL,
-    val targetFps: Int = 30
+    val targetFps: Int = 30,
+    val mediaType: MediaType = MediaType.IMAGE,
+    val playing: Boolean = true,
+    val loop: Boolean = true,
+    val playbackSpeed: Float = 1.0f,
+    val freezeFrame: Boolean = false,
+    val restartToken: Long = 0L
 ) {
     fun clamped(): FramingState = copy(
         zoom = zoom.coerceIn(MIN_ZOOM, MAX_ZOOM),
         horizontal = horizontal.coerceIn(-1f, 1f),
         vertical = vertical.coerceIn(-1f, 1f),
         rotationDegrees = ((rotationDegrees % 360) + 360) % 360 / 90 * 90,
-        targetFps = targetFps.coerceIn(10, 60)
+        targetFps = targetFps.coerceIn(10, 60),
+        playbackSpeed = playbackSpeed.coerceIn(0.5f, 2.0f)
     )
 
     /**

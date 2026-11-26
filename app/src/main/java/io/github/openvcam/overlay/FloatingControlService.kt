@@ -30,6 +30,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.openvcam.R
 import io.github.openvcam.model.FramingState
+import io.github.openvcam.model.MediaType
 import io.github.openvcam.store.FramingRepository
 import io.github.openvcam.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -57,6 +58,10 @@ class FloatingControlService : Service() {
     private var toggleButton: TextView? = null
     private var statusText: TextView? = null
     private var alphaButton: TextView? = null
+    private var videoRow: LinearLayout? = null
+    private var playPauseBtn: TextView? = null
+    private var speedBtn: TextView? = null
+    private var freezeBtn: TextView? = null
     private val presetButtons = mutableMapOf<Int, TextView>()
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -382,6 +387,45 @@ class FloatingControlService : Service() {
         panel.addView(presetRow)
         updatePresetButtons()
 
+        // Video controls row (visible only when a video is active)
+        val vRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(4)
+            }
+        }
+        val pp = makeVideoMiniButton("⏸") {
+            FramingRepository.update(clearPresetHighlight = false) { it.copy(playing = !it.playing) }
+        }
+        val rst = makeVideoMiniButton("⏮") {
+            FramingRepository.update(clearPresetHighlight = false) {
+                it.copy(restartToken = it.restartToken + 1L, playing = true)
+            }
+        }
+        val spd = makeVideoMiniButton("1×") {
+            val speeds = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
+            val cur = FramingRepository.state.value.playbackSpeed
+            val idx = speeds.indexOfFirst { abs(it - cur) < 0.05f }
+            val next = speeds[(idx + 1) % speeds.size]
+            FramingRepository.update(clearPresetHighlight = false) { it.copy(playbackSpeed = next) }
+        }
+        val frz = makeVideoMiniButton("❄") {
+            FramingRepository.update(clearPresetHighlight = false) { it.copy(freezeFrame = !it.freezeFrame) }
+        }
+        playPauseBtn = pp
+        speedBtn = spd
+        freezeBtn = frz
+        vRow.addView(pp)
+        vRow.addView(rst)
+        vRow.addView(spd)
+        vRow.addView(frz)
+        videoRow = vRow
+        panel.addView(vRow)
+
         // Footer: Open app button
         val openAppBtn = TextView(this).apply {
             text = "Open OpenVCam"
@@ -411,6 +455,24 @@ class FloatingControlService : Service() {
 
         updateAlphaLabel()
         return panel
+    }
+
+    private fun makeVideoMiniButton(label: String, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+                marginEnd = dp(3)
+            }
+            background = GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setColor(0xFF1E293B.toInt())
+            }
+            setOnClickListener { onClick() }
+        }
     }
 
     private fun makeMiniHeaderButton(label: String, onClick: () -> Unit): TextView {
@@ -555,6 +617,17 @@ class FloatingControlService : Service() {
         val zoomPct = (state.zoom * 100f).roundToInt()
         val mirrorTag = if (state.mirror) " • M" else ""
         statusText?.text = "$zoomPct% • ${state.rotationDegrees}°$mirrorTag"
+
+        val isVideo = state.mediaType == MediaType.VIDEO
+        videoRow?.visibility = if (isVideo) View.VISIBLE else View.GONE
+        if (isVideo) {
+            playPauseBtn?.text = if (state.playing) "⏸" else "▶"
+            speedBtn?.text = "${state.playbackSpeed}×"
+            freezeBtn?.background = GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setColor(if (state.freezeFrame) 0xFF0284C7.toInt() else 0xFF1E293B.toInt())
+            }
+        }
     }
 
     private fun updateAlphaLabel() {

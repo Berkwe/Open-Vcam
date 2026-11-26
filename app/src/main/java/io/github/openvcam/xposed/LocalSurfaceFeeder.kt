@@ -67,7 +67,7 @@ class LocalSurfaceFeeder(
                         try {
                             val w = image.width
                             val h = image.height
-                            val key = stateKey(state, w, h)
+                            val key = stateKey(state, w, h, src)
                             if (cacheBitmap == null || lastW != w || lastH != h || lastHash != key) {
                                 cacheBitmap?.recycle()
                                 cacheBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -147,7 +147,7 @@ class LocalSurfaceFeeder(
                     val (sw, sh) = renderer.querySurfaceSize()
                     val w = if (sw > 0) sw else requestedWidth.coerceAtLeast(640)
                     val h = if (sh > 0) sh else requestedHeight.coerceAtLeast(480)
-                    val key = if (src != null) stateKey(state, w, h) else (-1L * w * 31L - h)
+                    val key = if (src != null) stateKey(state, w, h, src) else (-1L * w * 31L - h)
                     if (cacheBitmap == null || lastW != w || lastH != h || lastHash != key) {
                         cacheBitmap?.recycle()
                         cacheBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -187,8 +187,9 @@ class LocalSurfaceFeeder(
         }
     }
 
-    private fun stateKey(s: FramingState, w: Int, h: Int): Long {
+    private fun stateKey(s: FramingState, w: Int, h: Int, src: Bitmap): Long {
         var res = s.imageVersion
+        res = 31 * res + System.identityHashCode(src)
         res = 31 * res + s.aspectRatio.ordinal
         res = 31 * res + s.zoom.toBits()
         res = 31 * res + s.horizontal.toBits()

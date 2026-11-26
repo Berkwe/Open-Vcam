@@ -3,17 +3,31 @@ package io.github.openvcam.model
 import org.json.JSONArray
 import org.json.JSONObject
 
+enum class MediaType {
+    IMAGE,
+    VIDEO;
+
+    companion object {
+        fun fromName(name: String?): MediaType =
+            entries.firstOrNull { it.name == name } ?: IMAGE
+    }
+}
+
 data class MediaItem(
     val id: String,
     val name: String,
     val filePath: String,
-    val addedAt: Long
+    val addedAt: Long,
+    val type: MediaType = MediaType.IMAGE,
+    val thumbnailPath: String? = null
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
         .put("name", name)
         .put("filePath", filePath)
         .put("addedAt", addedAt)
+        .put("type", type.name)
+        .put("thumbnailPath", thumbnailPath ?: "")
 
     companion object {
         fun fromJson(obj: JSONObject): MediaItem? {
@@ -21,7 +35,16 @@ data class MediaItem(
             val path = obj.optString("filePath", "").ifEmpty { return null }
             val name = obj.optString("name", "Image")
             val addedAt = obj.optLong("addedAt", 0L)
-            return MediaItem(id = id, name = name, filePath = path, addedAt = addedAt)
+            val type = MediaType.fromName(obj.optString("type", "IMAGE"))
+            val thumb = obj.optString("thumbnailPath", "").ifEmpty { null }
+            return MediaItem(
+                id = id,
+                name = name,
+                filePath = path,
+                addedAt = addedAt,
+                type = type,
+                thumbnailPath = thumb
+            )
         }
 
         fun listToJsonString(items: List<MediaItem>): String {

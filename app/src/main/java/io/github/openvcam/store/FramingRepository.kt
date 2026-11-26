@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
@@ -16,6 +17,7 @@ import io.github.openvcam.model.CameraLensFilter
 import io.github.openvcam.model.FramingPreset
 import io.github.openvcam.model.FramingState
 import io.github.openvcam.model.MediaItem
+import io.github.openvcam.model.MediaType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,6 +30,7 @@ object FramingRepository {
     private const val TAG = "OpenVCam-Repo"
     const val REMOTE_PREFS_GROUP = "framing"
     const val REMOTE_IMAGE_NAME = "active_source.png"
+    const val REMOTE_VIDEO_NAME = "active_video.mp4"
 
     private const val PREFS_NAME = "openvcam_framing"
     const val KEY_ENABLED = "enabled"
@@ -41,6 +44,12 @@ object FramingRepository {
     const val KEY_MIRROR = "mirror"
     const val KEY_LENS_FILTER = "lens_filter"
     const val KEY_TARGET_FPS = "target_fps"
+    const val KEY_MEDIA_TYPE = "media_type"
+    const val KEY_PLAYING = "playing"
+    const val KEY_LOOP = "loop"
+    const val KEY_SPEED = "playback_speed"
+    const val KEY_FREEZE = "freeze_frame"
+    const val KEY_RESTART_TOKEN = "restart_token"
     private const val KEY_LIBRARY_JSON = "library_json"
     private const val KEY_PRESETS_JSON = "presets_json"
     private const val LIBRARY_DIR_NAME = "library"
@@ -125,7 +134,13 @@ object FramingRepository {
                 rotationDegrees = prefs.getInt(KEY_ROTATION, 0),
                 mirror = prefs.getBoolean(KEY_MIRROR, false),
                 lensFilter = CameraLensFilter.fromName(prefs.getString(KEY_LENS_FILTER, null)),
-                targetFps = prefs.getInt(KEY_TARGET_FPS, 30)
+                targetFps = prefs.getInt(KEY_TARGET_FPS, 30),
+                mediaType = MediaType.fromName(prefs.getString(KEY_MEDIA_TYPE, null)),
+                playing = prefs.getBoolean(KEY_PLAYING, true),
+                loop = prefs.getBoolean(KEY_LOOP, true),
+                playbackSpeed = prefs.getFloat(KEY_SPEED, 1.0f),
+                freezeFrame = prefs.getBoolean(KEY_FREEZE, false),
+                restartToken = prefs.getLong(KEY_RESTART_TOKEN, 0L)
             ).clamped()
             _state.value = loaded
             if (loaded.imagePath != null) {
@@ -182,6 +197,85 @@ object FramingRepository {
         }
     }
 
+    fun importMedia(context: Context, uri: Uri): Boolean {
+        val mime = context.contentResolver.getType(uri).orEmpty()
+        return if (mime.startsWith("video/")) {
+            importVideo(context, uri)
+        } else {
+            importImage(context, uri)
+        }
+    }
+
+    fun importVideo(context: Context, uri: Uri): Boolean {
+        ensureInitialized(context)
+        val app = context.applicationContext
+        val libDir = File(app.filesDir, LIBRARY_DIR_NAME).apply { mkdirs() }
+        val id = UUID.randomUUID().toString()
+        val videoFile = File(libDir, "$id.mp4")
+        val thumbFile = File(libDir, "${id}_thumb.png")
+
+        val copied = runCatching {
+            app.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(videoFile).use { out -> input.copyTo(out) }
+            } != null
+        }.getOrDefault(false)
+        if (!copied || !videoFile.isFile || videoFile.length() == 0L) {
+            runCatching { videoFile.delete() }
+            return false
+        }
+
+        val firstFrame = extractVideoThumbnail(videoFile)
+        if (firstFrame != null) {
+            FileOutputStream(thumbFile).use { out ->
+                firstFrame.compress(Bitmap.CompressFormat.PNG, 95, out)
+            }
+        }
+
+        val item = MediaItem(
+            id = id,
+            name = "Video ${_library.value.size + 1}",
+            filePath = videoFile.absolutePath,
+            addedAt = System.currentTimeMillis(),
+            type = MediaType.VIDEO,
+            thumbnailPath = thumbFile.takeIf { it.isFile }?.absolutePath
+        )
+        _library.value = listOf(item) + _library.value
+        persistLibraryAndPresets()
+
+        val version = System.currentTimeMillis()
+        synchronized(this) {
+            cachedBitmap = firstFrame
+            cachedVersion = version
+        }
+        xposedService?.let { service ->
+            syncFileToRemote(service, videoFile, REMOTE_VIDEO_NAME)
+            if (thumbFile.isFile) syncFileToRemote(service, thumbFile, REMOTE_IMAGE_NAME)
+        }
+        update {
+            it.copy(
+                imagePath = thumbFile.takeIf { f -> f.isFile }?.absolutePath ?: videoFile.absolutePath,
+                imageVersion = version,
+                mediaType = MediaType.VIDEO,
+                playing = true,
+                freezeFrame = false,
+                zoom = 1.0f,
+                horizontal = 0.0f,
+                vertical = 0.0f
+            )
+        }
+        return true
+    }
+
+    private fun extractVideoThumbnail(videoFile: File): Bitmap? = runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(videoFile.absolutePath)
+            retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrNull()
+
     fun importImage(context: Context, uri: Uri): Boolean {
         ensureInitialized(context)
         val app = context.applicationContext
@@ -218,6 +312,7 @@ object FramingRepository {
             it.copy(
                 imagePath = targetFile.absolutePath,
                 imageVersion = version,
+                mediaType = MediaType.IMAGE,
                 zoom = 1.0f,
                 horizontal = 0.0f,
                 vertical = 0.0f
@@ -229,7 +324,33 @@ object FramingRepository {
     fun selectMediaItem(context: Context, itemId: String): Boolean {
         ensureInitialized(context)
         val item = _library.value.firstOrNull { it.id == itemId } ?: return false
-        return switchActiveImageFile(File(item.filePath))
+        return if (item.type == MediaType.VIDEO) {
+            val vFile = File(item.filePath)
+            if (!vFile.isFile) return false
+            val thumb = item.thumbnailPath?.let { File(it) }?.takeIf { it.isFile }
+            val bmp = thumb?.let { BitmapFactory.decodeFile(it.absolutePath) } ?: extractVideoThumbnail(vFile)
+            val version = System.currentTimeMillis()
+            synchronized(this) {
+                cachedBitmap = bmp
+                cachedVersion = version
+            }
+            xposedService?.let { service ->
+                syncFileToRemote(service, vFile, REMOTE_VIDEO_NAME)
+                if (thumb != null) syncFileToRemote(service, thumb, REMOTE_IMAGE_NAME)
+            }
+            update {
+                it.copy(
+                    imagePath = thumb?.absolutePath ?: vFile.absolutePath,
+                    imageVersion = version,
+                    mediaType = MediaType.VIDEO,
+                    playing = true,
+                    freezeFrame = false
+                )
+            }
+            true
+        } else {
+            switchActiveImageFile(File(item.filePath))
+        }
     }
 
     fun deleteMediaItem(context: Context, itemId: String) {
@@ -335,7 +456,8 @@ object FramingRepository {
         update {
             it.copy(
                 imagePath = file.absolutePath,
-                imageVersion = version
+                imageVersion = version,
+                mediaType = MediaType.IMAGE
             )
         }
         return true
@@ -361,8 +483,12 @@ object FramingRepository {
     }
 
     private fun syncImageFileToRemote(service: XposedService, localFile: File) {
+        syncFileToRemote(service, localFile, REMOTE_IMAGE_NAME)
+    }
+
+    private fun syncFileToRemote(service: XposedService, localFile: File, remoteName: String) {
         runCatching {
-            val pfd: ParcelFileDescriptor = service.openRemoteFile(REMOTE_IMAGE_NAME)
+            val pfd: ParcelFileDescriptor = service.openRemoteFile(remoteName)
             pfd.use { descriptor ->
                 FileOutputStream(descriptor.fileDescriptor).use { out ->
                     out.channel.truncate(0)
@@ -372,9 +498,9 @@ object FramingRepository {
                     out.flush()
                 }
             }
-            Log.i(TAG, "Synced image (${localFile.length()} bytes) to Xposed remote file")
+            Log.i(TAG, "Synced $remoteName (${localFile.length()} bytes) to Xposed remote file")
         }.onFailure {
-            Log.w(TAG, "Failed to sync image to Xposed remote file: ${it.message}")
+            Log.w(TAG, "Failed to sync $remoteName to Xposed remote file: ${it.message}")
         }
     }
 
@@ -392,6 +518,12 @@ object FramingRepository {
                 .putBoolean(KEY_MIRROR, state.mirror)
                 .putString(KEY_LENS_FILTER, state.lensFilter.name)
                 .putInt(KEY_TARGET_FPS, state.targetFps)
+                .putString(KEY_MEDIA_TYPE, state.mediaType.name)
+                .putBoolean(KEY_PLAYING, state.playing)
+                .putBoolean(KEY_LOOP, state.loop)
+                .putFloat(KEY_SPEED, state.playbackSpeed)
+                .putBoolean(KEY_FREEZE, state.freezeFrame)
+                .putLong(KEY_RESTART_TOKEN, state.restartToken)
                 .apply()
         }.onFailure {
             Log.w(TAG, "Failed to write Xposed remote prefs: ${it.message}")

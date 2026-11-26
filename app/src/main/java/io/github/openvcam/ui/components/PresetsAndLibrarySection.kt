@@ -42,6 +42,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import io.github.openvcam.model.FramingPreset
 import io.github.openvcam.model.MediaItem
+import io.github.openvcam.model.MediaType
 
 @Composable
 fun QuickPresetsCard(
@@ -191,11 +192,12 @@ fun MediaLibraryStrip(
                 }
 
                 items.forEach { item ->
-                    val isSelected = item.filePath == activePath
-                    val thumb = remember(item.filePath) {
+                    val isSelected = item.filePath == activePath || item.thumbnailPath == activePath
+                    val thumbPath = item.thumbnailPath ?: item.filePath
+                    val thumb = remember(thumbPath) {
                         runCatching {
                             val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
-                            BitmapFactory.decodeFile(item.filePath, opts)?.asImageBitmap()
+                            BitmapFactory.decodeFile(thumbPath, opts)?.asImageBitmap()
                         }.getOrNull()
                     }
                     Box(
@@ -219,6 +221,18 @@ fun MediaLibraryStrip(
                                 contentDescription = item.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        if (item.type == MediaType.VIDEO) {
+                            Text(
+                                text = "MP4",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(3.dp)
+                                    .background(Color(0xBB0284C7), RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
                             )
                         }
                         Box(
