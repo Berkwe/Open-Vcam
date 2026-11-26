@@ -101,6 +101,28 @@
     <string name="setting_replay_tour_desc">Show the quick setup guide again</string>
     <string name="action_show">Show</string>
 
+    <!-- System, Keep-Alive, Boot & Diagnostics -->
+    <string name="section_system_background">System &amp; background</string>
+    <string name="setting_keepalive_title">Keep-Alive service</string>
+    <string name="setting_keepalive_desc">Keep OpenVCam active in the background for instant camera attach</string>
+    <string name="setting_boot_title">Start on boot</string>
+    <string name="setting_boot_desc">Automatically restore Keep-Alive service after device reboot</string>
+    <string name="setting_battery_title">Battery optimization</string>
+    <string name="setting_battery_unrestricted">Unrestricted (recommended)</string>
+    <string name="setting_battery_restricted">Allow background running without battery limits</string>
+    <string name="action_allow">Allow</string>
+    <string name="badge_unrestricted">OK</string>
+
+    <string name="setting_diagnostics_title">Local diagnostics</string>
+    <string name="setting_diagnostics_desc">Export hook status, camera config &amp; recent logs as JSON</string>
+    <string name="action_export">Export</string>
+    <string name="diag_share_chooser">Share OpenVCam diagnostics</string>
+
+    <string name="keepalive_notif_channel_name">Core Keep-Alive</string>
+    <string name="keepalive_notif_channel_desc">Keeps OpenVCam ready in the background</string>
+    <string name="keepalive_notif_title">OpenVCam ready</string>
+    <string name="keepalive_notif_text">Core service is running for faster virtual camera startup</string>
+
     <!-- Floating Overlay Service & Notification -->
     <string name="overlay_notif_channel_name">Floating Camera Controls</string>
     <string name="overlay_notif_channel_desc">Active while OpenVCam floating controls are displayed</string>

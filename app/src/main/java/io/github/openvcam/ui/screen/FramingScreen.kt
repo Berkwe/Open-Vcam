@@ -54,8 +54,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.openvcam.R
+import io.github.openvcam.diagnostics.DiagnosticExporter
 import io.github.openvcam.model.FramingState
 import io.github.openvcam.overlay.FloatingControlService
+import io.github.openvcam.startup.CoreKeepAliveService
 import io.github.openvcam.store.FramingRepository
 import io.github.openvcam.ui.AppLanguage
 import kotlin.math.abs
@@ -87,14 +89,19 @@ fun FramingScreen(
     val playlistActive by FramingRepository.playlistActive.collectAsState()
     val playlistLoop by FramingRepository.playlistLoop.collectAsState()
     val playlistIndex by FramingRepository.playlistIndex.collectAsState()
+    val keepAliveEnabled by FramingRepository.keepAliveEnabled.collectAsState()
+    val keepAliveRunning by CoreKeepAliveService.isRunning.collectAsState()
+    val autoStartOnBoot by FramingRepository.autoStartOnBoot.collectAsState()
 
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var batteryIgnored by remember { mutableStateOf(DiagnosticExporter.isBatteryOptimizationIgnored(context)) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 canDrawOverlays = Settings.canDrawOverlays(context)
+                batteryIgnored = DiagnosticExporter.isBatteryOptimizationIgnored(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -327,6 +334,9 @@ fun FramingScreen(
                     xposedConnected = xposedConnected,
                     scopedPackages = scopedPackages,
                     currentLanguage = currentLanguage,
+                    keepAliveEnabled = keepAliveEnabled || keepAliveRunning,
+                    autoStartOnBoot = autoStartOnBoot,
+                    batteryOptimizationIgnored = batteryIgnored,
                     onToggleOverlay = toggleOverlay,
                     onRequestOverlayPermission = requestOverlayPermission,
                     onSelectLens = { lens ->
@@ -340,6 +350,33 @@ fun FramingScreen(
                         if (launchIntent != null) {
                             context.startActivity(launchIntent)
                         }
+                    },
+                    onToggleKeepAlive = { wantOn ->
+                        FramingRepository.setKeepAliveEnabled(wantOn)
+                        if (wantOn) {
+                            CoreKeepAliveService.start(context)
+                        } else {
+                            CoreKeepAliveService.stop(context)
+                        }
+                    },
+                    onToggleAutoStartBoot = { wantOn ->
+                        FramingRepository.setAutoStartOnBoot(wantOn)
+                    },
+                    onRequestBatteryExemption = {
+                        runCatching {
+                            val intent = Intent(
+                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                            context.startActivity(intent)
+                        }.onFailure {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            }
+                        }
+                    },
+                    onExportDiagnostics = {
+                        DiagnosticExporter.exportAndShare(context)
                     },
                     onSelectLanguage = onSelectLanguage,
                     onReplayOnboarding = onReplayOnboarding

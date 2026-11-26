@@ -101,6 +101,28 @@
     <string name="setting_replay_tour_desc">Hızlı kurulum rehberini tekrar göster</string>
     <string name="action_show">Göster</string>
 
+    <!-- System, Keep-Alive, Boot & Diagnostics -->
+    <string name="section_system_background">Sistem ve arka plan</string>
+    <string name="setting_keepalive_title">Keep-Alive servisi</string>
+    <string name="setting_keepalive_desc">Anında kamera bağlantısı için OpenVCam\'i arka planda hazır tut</string>
+    <string name="setting_boot_title">Açılışta otomatik başlat</string>
+    <string name="setting_boot_desc">Cihaz yeniden başladığında Keep-Alive servisini otomatik aç</string>
+    <string name="setting_battery_title">Pil optimizasyonu</string>
+    <string name="setting_battery_unrestricted">Kısıtlamasız (önerilen)</string>
+    <string name="setting_battery_restricted">Arka planda kesintisiz çalışmak için pil kısıtlamasını kaldır</string>
+    <string name="action_allow">İzin ver</string>
+    <string name="badge_unrestricted">Tamam</string>
+
+    <string name="setting_diagnostics_title">Yerel tanılama</string>
+    <string name="setting_diagnostics_desc">Hook durumu, kamera ayarları ve son logları JSON olarak dışa aktar</string>
+    <string name="action_export">Dışa aktar</string>
+    <string name="diag_share_chooser">OpenVCam tanılama raporunu paylaş</string>
+
+    <string name="keepalive_notif_channel_name">Çekirdek Keep-Alive</string>
+    <string name="keepalive_notif_channel_desc">OpenVCam\'i arka planda hazır tutar</string>
+    <string name="keepalive_notif_title">OpenVCam hazır</string>
+    <string name="keepalive_notif_text">Hızlı sanal kamera bağlantısı için çekirdek servis çalışıyor</string>
+
     <!-- Floating Overlay Service & Notification -->
     <string name="overlay_notif_channel_name">Yüzen Kamera Kontrolleri</string>
     <string name="overlay_notif_channel_desc">OpenVCam yüzen kontrol paneli açıkken gösterilir</string>

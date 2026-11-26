@@ -33,7 +33,10 @@ import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Flip
@@ -42,6 +45,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Replay5
@@ -1006,11 +1010,18 @@ fun SettingsTab(
     xposedConnected: Boolean,
     scopedPackages: List<String>,
     currentLanguage: AppLanguage,
+    keepAliveEnabled: Boolean,
+    autoStartOnBoot: Boolean,
+    batteryOptimizationIgnored: Boolean,
     onToggleOverlay: (Boolean) -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onSelectLens: (CameraLensFilter) -> Unit,
     onSelectFps: (Int) -> Unit,
     onLaunchPackage: (String) -> Unit,
+    onToggleKeepAlive: (Boolean) -> Unit,
+    onToggleAutoStartBoot: (Boolean) -> Unit,
+    onRequestBatteryExemption: () -> Unit,
+    onExportDiagnostics: () -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onReplayOnboarding: () -> Unit
 ) {
@@ -1202,6 +1213,133 @@ fun SettingsTab(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        // System & Background Section (Keep-Alive, Boot, Battery, Diagnostics)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = stringResource(R.string.section_system_background),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = {
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        headlineContent = { Text(stringResource(R.string.setting_keepalive_title)) },
+                        supportingContent = { Text(stringResource(R.string.setting_keepalive_desc)) },
+                        trailingContent = {
+                            Switch(
+                                checked = keepAliveEnabled,
+                                onCheckedChange = onToggleKeepAlive
+                            )
+                        }
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = {
+                            Icon(
+                                imageVector = Icons.Rounded.PowerSettingsNew,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        headlineContent = { Text(stringResource(R.string.setting_boot_title)) },
+                        supportingContent = { Text(stringResource(R.string.setting_boot_desc)) },
+                        trailingContent = {
+                            Switch(
+                                checked = autoStartOnBoot,
+                                onCheckedChange = onToggleAutoStartBoot
+                            )
+                        }
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = {
+                            Icon(
+                                imageVector = Icons.Rounded.BatteryChargingFull,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        headlineContent = { Text(stringResource(R.string.setting_battery_title)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(
+                                    if (batteryOptimizationIgnored) {
+                                        R.string.setting_battery_unrestricted
+                                    } else {
+                                        R.string.setting_battery_restricted
+                                    }
+                                )
+                            )
+                        },
+                        trailingContent = {
+                            if (batteryOptimizationIgnored) {
+                                Surface(
+                                    shape = RoundedCornerShape(100.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.badge_unrestricted),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                            } else {
+                                OutlinedButton(onClick = onRequestBatteryExemption) {
+                                    Text(stringResource(R.string.action_allow))
+                                }
+                            }
+                        }
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = {
+                            Icon(
+                                imageVector = Icons.Rounded.BugReport,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        headlineContent = { Text(stringResource(R.string.setting_diagnostics_title)) },
+                        supportingContent = { Text(stringResource(R.string.setting_diagnostics_desc)) },
+                        trailingContent = {
+                            OutlinedButton(onClick = onExportDiagnostics) {
+                                Text(stringResource(R.string.action_export))
+                            }
+                        },
+                        modifier = Modifier.clickable { onExportDiagnostics() }
+                    )
                 }
             }
         }

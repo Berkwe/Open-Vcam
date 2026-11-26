@@ -14,6 +14,7 @@ import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
+import io.github.openvcam.diagnostics.DiagnosticExporter
 import io.github.openvcam.model.AspectRatioPreset
 import io.github.openvcam.model.CameraLensFilter
 import io.github.openvcam.model.FramingPreset
@@ -59,6 +60,8 @@ object FramingRepository {
     const val KEY_SEEK_TARGET_MS = "seek_target_ms"
     const val KEY_SEEK_TOKEN = "seek_token"
     private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
+    private const val KEY_KEEP_ALIVE_ENABLED = "keep_alive_enabled"
+    private const val KEY_AUTO_START_BOOT = "auto_start_boot"
     private const val KEY_LIBRARY_JSON = "library_json"
     private const val KEY_PRESETS_JSON = "presets_json"
     private const val KEY_PLAYLIST_JSON = "playlist_json"
@@ -86,6 +89,12 @@ object FramingRepository {
 
     private val _onboardingCompleted = MutableStateFlow(true)
     val onboardingCompleted: StateFlow<Boolean> = _onboardingCompleted.asStateFlow()
+
+    private val _keepAliveEnabled = MutableStateFlow(false)
+    val keepAliveEnabled: StateFlow<Boolean> = _keepAliveEnabled.asStateFlow()
+
+    private val _autoStartOnBoot = MutableStateFlow(false)
+    val autoStartOnBoot: StateFlow<Boolean> = _autoStartOnBoot.asStateFlow()
 
     private val _playlist = MutableStateFlow<List<PlaylistItem>>(emptyList())
     val playlist: StateFlow<List<PlaylistItem>> = _playlist.asStateFlow()
@@ -161,6 +170,8 @@ object FramingRepository {
             _playlistLoop.value = prefs.getBoolean(KEY_PLAYLIST_LOOP, true)
 
             _onboardingCompleted.value = prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
+            _keepAliveEnabled.value = prefs.getBoolean(KEY_KEEP_ALIVE_ENABLED, false)
+            _autoStartOnBoot.value = prefs.getBoolean(KEY_AUTO_START_BOOT, false)
 
             val savedRotation = if (prefs.contains(KEY_ROTATION_FLOAT)) {
                 prefs.getFloat(KEY_ROTATION_FLOAT, 0f)
@@ -208,6 +219,7 @@ object FramingRepository {
             XposedServiceHelper.registerListener(object : XposedServiceHelper.OnServiceListener {
                 override fun onServiceBind(service: XposedService) {
                     Log.i(TAG, "XposedService bound: framework=${service.frameworkName} api=${service.apiVersion}")
+                    DiagnosticExporter.record(TAG, "XposedService bound: ${service.frameworkName} api=${service.apiVersion}")
                     xposedService = service
                     _xposedActive.value = true
                     _scopedPackages.value = runCatching { service.scope.sorted() }.getOrDefault(emptyList())
@@ -216,6 +228,7 @@ object FramingRepository {
 
                 override fun onServiceDied(service: XposedService) {
                     Log.w(TAG, "XposedService died")
+                    DiagnosticExporter.record(TAG, "XposedService died")
                     xposedService = null
                     _xposedActive.value = false
                 }
@@ -292,6 +305,22 @@ object FramingRepository {
         val app = appContext ?: return
         app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putBoolean(KEY_ONBOARDING_COMPLETED, completed)
+            .apply()
+    }
+
+    fun setKeepAliveEnabled(enabled: Boolean) {
+        _keepAliveEnabled.value = enabled
+        val app = appContext ?: return
+        app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_KEEP_ALIVE_ENABLED, enabled)
+            .apply()
+    }
+
+    fun setAutoStartOnBoot(enabled: Boolean) {
+        _autoStartOnBoot.value = enabled
+        val app = appContext ?: return
+        app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_AUTO_START_BOOT, enabled)
             .apply()
     }
 
