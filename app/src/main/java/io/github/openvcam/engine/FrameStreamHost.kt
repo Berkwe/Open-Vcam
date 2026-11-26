@@ -135,6 +135,8 @@ object FrameStreamHost {
                 return
             }
             var cacheBitmap: Bitmap? = null
+            var cacheCanvas: Canvas? = null
+            var planar: YuvJpegConverter.PlanarFrame? = null
             var lastHash = Long.MIN_VALUE
             var lastW = 0
             var lastH = 0
@@ -149,15 +151,21 @@ object FrameStreamHost {
                                 val w = image.width
                                 val h = image.height
                                 val key = stateKey(state, w, h)
-                                if (cacheBitmap == null || lastW != w || lastH != h || lastHash != key) {
+                                if (cacheBitmap == null || lastW != w || lastH != h) {
                                     cacheBitmap?.recycle()
                                     cacheBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                                    state.drawToCanvas(Canvas(cacheBitmap!!), src, w, h)
+                                    cacheCanvas = Canvas(cacheBitmap!!)
+                                    planar = YuvJpegConverter.PlanarFrame(w, h)
+                                    lastHash = Long.MIN_VALUE
+                                }
+                                if (lastW != w || lastH != h || lastHash != key) {
+                                    state.drawToCanvas(cacheCanvas!!, src, w, h)
+                                    planar!!.update(cacheBitmap!!)
                                     lastW = w
                                     lastH = h
                                     lastHash = key
                                 }
-                                YuvJpegConverter.writeBitmapToYuv420888(cacheBitmap!!, image)
+                                planar!!.writeTo(image)
                                 image.timestamp = System.nanoTime()
                                 writer.queueInputImage(image)
                             } catch (t: Throwable) {
@@ -217,6 +225,7 @@ object FrameStreamHost {
             val renderer = EglSurfaceRenderer(surface)
             val useEgl = renderer.init()
             var cacheBitmap: Bitmap? = null
+            var cacheCanvas: Canvas? = null
             var lastHash = Long.MIN_VALUE
             var lastW = 0
             var lastH = 0
@@ -230,10 +239,14 @@ object FrameStreamHost {
                             val w = if (sw > 0) sw else requestedWidth.coerceAtLeast(640)
                             val h = if (sh > 0) sh else requestedHeight.coerceAtLeast(480)
                             val key = stateKey(state, w, h)
-                            if (cacheBitmap == null || lastW != w || lastH != h || lastHash != key) {
+                            if (cacheBitmap == null || lastW != w || lastH != h) {
                                 cacheBitmap?.recycle()
                                 cacheBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                                state.drawToCanvas(Canvas(cacheBitmap!!), src, w, h)
+                                cacheCanvas = Canvas(cacheBitmap!!)
+                                lastHash = Long.MIN_VALUE
+                            }
+                            if (lastW != w || lastH != h || lastHash != key) {
+                                state.drawToCanvas(cacheCanvas!!, src, w, h)
                                 lastW = w
                                 lastH = h
                                 lastHash = key

@@ -8,6 +8,7 @@ Open-source Android virtual camera built from scratch with **Kotlin**, **Jetpack
 - **Floating Overlay Controller (`SYSTEM_ALERT_WINDOW`)**: Draggable, collapsible bubble & translucent panel over any camera/QR app with hold-to-repeat pan/zoom (`↑ ↓ ← →`, `+ / −`), `90°` rotate, `Mirror`, `Reset`, `ON/OFF`, opacity levels, `P1–P4` preset buttons, and video controls.
 - **Media Library & Quick Presets (`P1–P4`)**: Store multiple images and MP4 videos locally, switch sources live with one tap, and save/apply up to 4 complete framing presets.
 - **Video (MP4) Playback**: Hardware-accelerated `MediaExtractor` + `MediaCodec` video decoding with `Play/Pause`, `Restart`, `Loop`, `Speed (0.5×–2×)`, and `Freeze frame`.
+- **Studio preview audio**: Play the embedded audio on the device with the Studio sound toggle. Camera clients receive video frames only; OpenVCam does not replace their microphone input.
 - **Aspect Ratio Presets**: `Original`, `Camera frame`, `1:1`, `4:3`, `3:4`, `16:9`, `9:16`.
 - **Orientation & Camera Controls**: `0° / 90° / 180° / 270°` rotation, horizontal `Mirror`, target lens filter (`All cameras`, `Back only`, `Front only`), selectable output FPS (`15 / 24 / 30 / 60`), and LSPosed scope quick-launcher.
 - **Camera2, CameraX, QR / ImageAnalysis & Camera1 Support**:

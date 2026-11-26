@@ -288,9 +288,12 @@ class FloatingControlService : Service() {
         _isRunning.value = true
 
         serviceScope.launch {
+            var previous: FramingState? = null
             FramingRepository.state.collect { st ->
-                updateUiFromState(st)
-                updateHookBanner()
+                val old = previous
+                updateUiFromState(st, old)
+                if (st.enabled != old?.enabled || st.imageVersion != old?.imageVersion) updateHookBanner()
+                previous = st
             }
         }
         serviceScope.launch {
@@ -789,35 +792,41 @@ class FloatingControlService : Service() {
         rootContainer?.let { runCatching { windowManager.updateViewLayout(it, layoutParams) } }
     }
 
-    private fun updateUiFromState(state: FramingState) {
+    private fun updateUiFromState(state: FramingState, previous: FramingState?) {
         val isOn = state.enabled
-        toggleButton?.apply {
-            text = getString(if (isOn) R.string.overlay_state_on else R.string.overlay_state_off)
-            setTextColor(if (isOn) palette.onPrimary else palette.onSurfaceMuted)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(100).toFloat()
-                setColor(if (isOn) palette.primary else palette.inactiveBg)
+        if (isOn != previous?.enabled) {
+            toggleButton?.apply {
+                text = getString(if (isOn) R.string.overlay_state_on else R.string.overlay_state_off)
+                setTextColor(if (isOn) palette.onPrimary else palette.onSurfaceMuted)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(100).toFloat()
+                    setColor(if (isOn) palette.primary else palette.inactiveBg)
+                }
             }
-        }
-        bubbleView?.apply {
-            setTextColor(if (isOn) palette.onPrimary else palette.onSurfaceMuted)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(if (isOn) palette.primary else palette.inactiveBg)
-                setStroke(dp(1), palette.outline)
+            bubbleView?.apply {
+                setTextColor(if (isOn) palette.onPrimary else palette.onSurfaceMuted)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (isOn) palette.primary else palette.inactiveBg)
+                    setStroke(dp(1), palette.outline)
+                }
             }
         }
         val zoomPct = (state.zoom * 100f).roundToInt()
         val rotInt = state.rotationDegrees.roundToInt() % 360
-        val mirrorTag = if (state.mirror) " · ${getString(R.string.badge_mirror_short)}" else ""
-        statusText?.text = "$zoomPct% · $rotInt°$mirrorTag"
+        if (previous == null || zoomPct != (previous.zoom * 100f).roundToInt() ||
+            rotInt != previous.rotationDegrees.roundToInt() % 360 || state.mirror != previous.mirror) {
+            val mirrorTag = if (state.mirror) " · ${getString(R.string.badge_mirror_short)}" else ""
+            statusText?.text = "$zoomPct% · $rotInt°$mirrorTag"
+        }
 
         val isVideo = state.mediaType == MediaType.VIDEO
-        videoRow?.visibility = if (isVideo) View.VISIBLE else View.GONE
+        val sourceChanged = state.mediaType != previous?.mediaType
+        if (sourceChanged) videoRow?.visibility = if (isVideo) View.VISIBLE else View.GONE
         if (isVideo) {
-            playPauseBtn?.text = if (state.playing) "⏸" else "▶"
-            speedBtn?.text = "${state.playbackSpeed}×"
-            freezeBtn?.apply {
+            if (sourceChanged || state.playing != previous?.playing) playPauseBtn?.text = if (state.playing) "⏸" else "▶"
+            if (sourceChanged || state.playbackSpeed != previous?.playbackSpeed) speedBtn?.text = "${state.playbackSpeed}×"
+            if (sourceChanged || state.freezeFrame != previous?.freezeFrame) freezeBtn?.apply {
                 setTextColor(if (state.freezeFrame) palette.onPrimary else palette.onSurface)
                 background = GradientDrawable().apply {
                     cornerRadius = dp(12).toFloat()

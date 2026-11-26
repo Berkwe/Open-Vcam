@@ -55,6 +55,8 @@ class LocalSurfaceFeeder(
             return
         }
         var cacheBitmap: Bitmap? = null
+        var cacheCanvas: Canvas? = null
+        var planar: YuvJpegConverter.PlanarFrame? = null
         var lastHash = Long.MIN_VALUE
         var lastW = 0
         var lastH = 0
@@ -69,15 +71,21 @@ class LocalSurfaceFeeder(
                             val w = image.width
                             val h = image.height
                             val key = stateKey(state, w, h, src)
-                            if (cacheBitmap == null || lastW != w || lastH != h || lastHash != key) {
+                            if (cacheBitmap == null || lastW != w || lastH != h) {
                                 cacheBitmap?.recycle()
                                 cacheBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                                state.drawToCanvas(Canvas(cacheBitmap!!), src, w, h)
+                                cacheCanvas = Canvas(cacheBitmap!!)
+                                planar = YuvJpegConverter.PlanarFrame(w, h)
+                                lastHash = Long.MIN_VALUE
+                            }
+                            if (lastW != w || lastH != h || lastHash != key) {
+                                state.drawToCanvas(cacheCanvas!!, src, w, h)
+                                planar!!.update(cacheBitmap!!)
                                 lastW = w
                                 lastH = h
                                 lastHash = key
                             }
-                            YuvJpegConverter.writeBitmapToYuv420888(cacheBitmap!!, image)
+                            planar!!.writeTo(image)
                             image.timestamp = System.nanoTime()
                             writer.queueInputImage(image)
                         } catch (t: Throwable) {
@@ -137,6 +145,7 @@ class LocalSurfaceFeeder(
         val useEgl = renderer.init()
         Log.i(TAG, "Preview feeder started: useEgl=$useEgl req=${requestedWidth}x${requestedHeight}")
         var cacheBitmap: Bitmap? = null
+        var cacheCanvas: Canvas? = null
         var lastHash = Long.MIN_VALUE
         var lastW = 0
         var lastH = 0
@@ -150,10 +159,14 @@ class LocalSurfaceFeeder(
                     val w = if (sw > 0) sw else requestedWidth.coerceAtLeast(640)
                     val h = if (sh > 0) sh else requestedHeight.coerceAtLeast(480)
                     val key = if (src != null) stateKey(state, w, h, src) else (-1L * w * 31L - h)
-                    if (cacheBitmap == null || lastW != w || lastH != h || lastHash != key) {
+                    if (cacheBitmap == null || lastW != w || lastH != h) {
                         cacheBitmap?.recycle()
                         cacheBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                        val c = Canvas(cacheBitmap!!)
+                        cacheCanvas = Canvas(cacheBitmap!!)
+                        lastHash = Long.MIN_VALUE
+                    }
+                    if (lastW != w || lastH != h || lastHash != key) {
+                        val c = cacheCanvas!!
                         if (src != null) {
                             state.drawToCanvas(c, src, w, h)
                         } else {

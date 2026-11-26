@@ -61,6 +61,9 @@ import kotlin.math.roundToInt
 @Composable
 fun FramingPreviewCanvas(
     bitmap: Bitmap?,
+    videoPath: String?,
+    videoAudible: Boolean,
+    rotationLocked: Boolean,
     state: FramingState,
     onTransform: (
         panDxPx: Float,
@@ -102,14 +105,14 @@ fun FramingPreviewCanvas(
             .border(1.dp, borderColor, shape)
             .onSizeChanged { boxSize = it }
             .then(
-                if (bitmap == null) {
+                if (bitmap == null && videoPath == null) {
                     Modifier.clickable { onPickImage() }
                 } else {
-                    Modifier.pointerInput(Unit) {
+                    Modifier.pointerInput(rotationLocked) {
                         detectTransformGestures { _, pan, zoom, rotation ->
                             if (boxSize.width > 0 && boxSize.height > 0) {
                                 var nextRot: Float? = null
-                                if (abs(rotation) > 0.01f) {
+                                if (!rotationLocked && abs(rotation) > 0.01f) {
                                     rawRotation = FramingState.normalizeRotation(rawRotation + rotation)
                                     val (snapped, isSnapped) = FramingState.snapAngle(rawRotation)
                                     if (isSnapped && !wasSnapped) {
@@ -126,7 +129,7 @@ fun FramingPreviewCanvas(
             ),
         contentAlignment = Alignment.Center
     ) {
-        if (bitmap == null || bitmap.isRecycled) {
+        if ((bitmap == null || bitmap.isRecycled) && videoPath == null) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
@@ -160,17 +163,21 @@ fun FramingPreviewCanvas(
                 )
             }
         } else {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width.toInt()
-                val h = size.height.toInt()
-                if (w > 0 && h > 0) {
+            if (bitmap != null && !bitmap.isRecycled) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
                     drawIntoCanvas { canvas ->
-                        state.drawToCanvas(canvas.nativeCanvas, bitmap, w, h)
+                        state.drawToCanvas(canvas.nativeCanvas, bitmap, size.width.toInt(), size.height.toInt())
                     }
-
+                }
+            }
+            if (videoPath != null) {
+                StudioVideoPreview(videoPath, state, videoAudible, Modifier.fillMaxSize())
+            }
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                if (size.width > 0 && size.height > 0) {
                     val (effW, effH) = state.effectiveSourceBounds(
-                        bitmap.width.toFloat(),
-                        bitmap.height.toFloat()
+                        bitmap?.width?.toFloat() ?: size.width,
+                        bitmap?.height?.toFloat() ?: size.height
                     )
                     val vp = state.computeViewportRect(size.width, size.height, effW, effH)
 

@@ -13,6 +13,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
+enum class FramingParameter { ZOOM, ROTATION, HORIZONTAL, VERTICAL }
+
 /**
  * Immutable framing configuration shared between the Compose UI,
  * the live EGL/YUV renderer, and connected camera clients.
@@ -43,7 +45,9 @@ data class FramingState(
     val restartToken: Long = 0L,
     val videoDurationMs: Long = 0L,
     val seekTargetMs: Long = 0L,
-    val seekToken: Long = 0L
+    val seekToken: Long = 0L,
+    val videoAnchorPosition: Long = 0L,
+    val videoAnchorTime: Long = 0L
 ) {
     fun clamped(): FramingState = copy(
         zoom = zoom.coerceIn(MIN_ZOOM, MAX_ZOOM),
@@ -102,7 +106,11 @@ data class FramingState(
 
         targetCanvas.save()
         targetCanvas.clipRect(targetRect)
+        targetCanvas.drawBitmap(source, sourceMatrix(srcW, srcH, targetRect, effSrcW, effSrcH), paint)
+        targetCanvas.restore()
+    }
 
+    fun sourceMatrix(srcW: Float, srcH: Float, targetRect: RectF, effSrcW: Float, effSrcH: Float): Matrix {
         // Base scale: center-crop (fill) inside the active framing viewport
         val baseScale = max(targetRect.width() / effSrcW, targetRect.height() / effSrcH)
         val totalScale = baseScale * zoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
@@ -132,8 +140,7 @@ data class FramingState(
         matrix.postScale(totalScale, totalScale)
         matrix.postTranslate(tx, ty)
 
-        targetCanvas.drawBitmap(source, matrix, paint)
-        targetCanvas.restore()
+        return matrix
     }
 
     /**

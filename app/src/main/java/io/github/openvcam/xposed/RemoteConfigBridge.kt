@@ -65,18 +65,18 @@ object RemoteConfigBridge {
         remotePrefs?.let { refreshStateFrom(it) }
         val st = currentState
         if (!st.enabled || st.imageVersion <= 0L) return false
-        return getActiveBitmap() != null
+        return st.mediaType == MediaType.VIDEO || getActiveBitmap() != null
     }
 
     fun getActiveBitmap(): Bitmap? {
         val st = currentState
-        if (st.imageVersion <= 0L) return null
+        if (!st.enabled || st.imageVersion <= 0L) return null
 
         if (st.mediaType == MediaType.VIDEO) {
             val dec = videoDecoder
             if (dec != null) {
                 dec.ensureRunning(st.imageVersion)
-                val videoFrame = dec.latestFrame
+                val videoFrame = dec.frameFor(st.imageVersion)
                 if (videoFrame != null && !videoFrame.isRecycled) {
                     return videoFrame
                 }
@@ -97,7 +97,7 @@ object RemoteConfigBridge {
                 return@synchronized again
             }
             runCatching {
-                mod.openRemoteFile(FramingRepository.REMOTE_IMAGE_NAME).use { pfd ->
+                mod.openRemoteFile(FramingRepository.remoteImageName(st.imageVersion)).use { pfd ->
                     BitmapFactory.decodeFileDescriptor(pfd.fileDescriptor)
                 }
             }.onFailure {
@@ -159,7 +159,9 @@ object RemoteConfigBridge {
             restartToken = prefs.getLong(FramingRepository.KEY_RESTART_TOKEN, 0L),
             videoDurationMs = prefs.getLong(FramingRepository.KEY_VIDEO_DURATION_MS, 0L),
             seekTargetMs = prefs.getLong(FramingRepository.KEY_SEEK_TARGET_MS, 0L),
-            seekToken = prefs.getLong(FramingRepository.KEY_SEEK_TOKEN, 0L)
+            seekToken = prefs.getLong(FramingRepository.KEY_SEEK_TOKEN, 0L),
+            videoAnchorPosition = prefs.getLong(FramingRepository.KEY_VIDEO_ANCHOR_POS, 0L),
+            videoAnchorTime = prefs.getLong(FramingRepository.KEY_VIDEO_ANCHOR_TIME, 0L)
         ).clamped()
     }
 }

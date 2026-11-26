@@ -78,6 +78,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -93,6 +94,7 @@ import androidx.compose.ui.unit.dp
 import io.github.openvcam.R
 import io.github.openvcam.model.AspectRatioPreset
 import io.github.openvcam.model.CameraLensFilter
+import io.github.openvcam.model.FramingParameter
 import io.github.openvcam.model.FramingPreset
 import io.github.openvcam.model.FramingState
 import io.github.openvcam.model.MediaItem
@@ -118,6 +120,11 @@ private fun aspectPresetLabel(preset: AspectRatioPreset): String = when (preset)
 fun StudioTab(
     state: FramingState,
     activeBitmap: Bitmap?,
+    videoPath: String?,
+    videoAudible: Boolean,
+    onToggleVideoAudio: () -> Unit,
+    framingLocks: Set<FramingParameter>,
+    onToggleFramingLock: (FramingParameter) -> Unit,
     onPickMedia: () -> Unit,
     onSelectAspect: (AspectRatioPreset) -> Unit,
     onTransform: (Float, Float, Float, Float?, IntSize) -> Unit,
@@ -162,8 +169,11 @@ fun StudioTab(
         // Main interactive preview canvas
         FramingPreviewCanvas(
             bitmap = activeBitmap,
+            videoPath = videoPath,
+            videoAudible = videoAudible,
             state = state,
             onTransform = onTransform,
+            rotationLocked = FramingParameter.ROTATION in framingLocks,
             onPickImage = onPickMedia
         )
 
@@ -196,7 +206,7 @@ fun StudioTab(
 
             FilledTonalIconButton(
                 onClick = onRotate,
-                enabled = activeBitmap != null,
+                enabled = activeBitmap != null || videoPath != null && FramingParameter.ROTATION !in framingLocks,
                 modifier = Modifier.size(44.dp)
             ) {
                 Icon(
@@ -208,7 +218,7 @@ fun StudioTab(
             FilledTonalIconToggleButton(
                 checked = state.mirror,
                 onCheckedChange = { onToggleMirror() },
-                enabled = activeBitmap != null,
+                enabled = activeBitmap != null || videoPath != null,
                 modifier = Modifier.size(44.dp)
             ) {
                 Icon(
@@ -219,7 +229,7 @@ fun StudioTab(
 
             FilledTonalIconButton(
                 onClick = onReset,
-                enabled = activeBitmap != null,
+                enabled = activeBitmap != null || videoPath != null,
                 modifier = Modifier.size(44.dp)
             ) {
                 Icon(
@@ -234,6 +244,7 @@ fun StudioTab(
             var estimatedPosMs by remember(state.imageVersion, state.seekToken, state.restartToken) {
                 mutableLongStateOf(FramingRepository.estimatedVideoPositionMs())
             }
+            var scrubPosition by remember(state.imageVersion) { mutableStateOf<Long?>(null) }
             LaunchedEffect(state.imageVersion, state.playing, state.freezeFrame, state.playbackSpeed, state.seekToken, state.restartToken) {
                 while (true) {
                     estimatedPosMs = FramingRepository.estimatedVideoPositionMs()
@@ -328,8 +339,13 @@ fun StudioTab(
                         )
                     }
 
-                    // Video Seek timeline + ±5s buttons
-                    val durMs = state.videoDurationMs.coerceAtLeast(1000L)
+                    FilterChip(
+                        selected = videoAudible,
+                        onClick = onToggleVideoAudio,
+                        label = { Text(stringResource(R.string.video_preview_audio)) }
+                    )
+                    // Commit one seek per drag, not one codec flush per pointer event.
+                    val durMs = state.videoDurationMs.coerceAtLeast(1L)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -346,16 +362,18 @@ fun StudioTab(
                             )
                         }
                         Text(
-                            text = formatDurationMs(estimatedPosMs),
+                            text = formatDurationMs(scrubPosition ?: estimatedPosMs),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Slider(
-                            value = estimatedPosMs.toFloat().coerceIn(0f, durMs.toFloat()),
-                            onValueChange = { target ->
-                                estimatedPosMs = target.roundToLong()
-                                onSeekTo(estimatedPosMs)
+                            value = (scrubPosition ?: estimatedPosMs).toFloat().coerceIn(0f, durMs.toFloat()),
+                            onValueChange = { scrubPosition = it.roundToLong() },
+                            onValueChangeFinished = {
+                                scrubPosition?.let { estimatedPosMs = it; onSeekTo(it) }
+                                scrubPosition = null
                             },
+                            enabled = state.videoDurationMs > 0L,
                             valueRange = 0f..durMs.toFloat(),
                             modifier = Modifier
                                 .weight(1f)
@@ -389,7 +407,9 @@ fun StudioTab(
         ) {
             FramingSliders(
                 state = state,
-                enabled = activeBitmap != null,
+                enabled = activeBitmap != null || videoPath != null,
+                locks = framingLocks,
+                onToggleLock = onToggleFramingLock,
                 onZoomChange = onZoomChange,
                 onRotationChange = onRotationChange,
                 onHorizontalChange = onHorizontalChange,

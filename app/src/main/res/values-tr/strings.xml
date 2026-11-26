@@ -154,4 +154,10 @@
 
     <string name="onboarding_step3_title">Yüzen Panel ve Ön Ayarlar</string>
     <string name="onboarding_step3_desc">Kamera uygulamalarının üzerinde çalışan yüzen kumandayı açarak canlı ayar yapın ve P1–P4 hızlı ön ayarları arasında anında geçin.</string>
+    <string name="framing_apply">Uygula</string>
+    <string name="framing_input_range">Aralık: %1$d – %2$d</string>
+    <string name="framing_lock">%1$s değerini kilitle</string>
+    <string name="framing_unlock">%1$s kilidini aç</string>
+    <string name="video_preview_audio">Önizleme sesi</string>
+    <string name="media_import_error">Bu medya dosyası içe aktarılamadı.</string>
 </resources>

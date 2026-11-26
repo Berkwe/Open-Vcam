@@ -18,11 +18,14 @@ import io.github.libxposed.service.XposedServiceHelper
 import io.github.openvcam.diagnostics.DiagnosticExporter
 import io.github.openvcam.model.AspectRatioPreset
 import io.github.openvcam.model.CameraLensFilter
+import io.github.openvcam.model.FramingParameter
 import io.github.openvcam.model.FramingPreset
 import io.github.openvcam.model.FramingState
 import io.github.openvcam.model.MediaItem
 import io.github.openvcam.model.MediaType
 import io.github.openvcam.model.PlaylistItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,12 +34,17 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.UUID
 import kotlin.math.roundToInt
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 object FramingRepository {
     private const val TAG = "OpenVCam-Repo"
     const val REMOTE_PREFS_GROUP = "framing"
     const val REMOTE_IMAGE_NAME = "active_source.png"
-    const val REMOTE_VIDEO_NAME = "active_video.mp4"
+    private const val VIDEO_PREFIX = "video_"
+    fun remoteVideoName(version: Long) = "$VIDEO_PREFIX$version.mp4"
+    fun remoteImageName(version: Long) = "image_$version.png"
 
     private const val PREFS_NAME = "openvcam_framing"
     const val KEY_ENABLED = "enabled"
@@ -60,6 +68,8 @@ object FramingRepository {
     const val KEY_VIDEO_DURATION_MS = "video_duration_ms"
     const val KEY_SEEK_TARGET_MS = "seek_target_ms"
     const val KEY_SEEK_TOKEN = "seek_token"
+    const val KEY_VIDEO_ANCHOR_POS = "video_anchor_pos"
+    const val KEY_VIDEO_ANCHOR_TIME = "video_anchor_time"
     private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
     private const val KEY_KEEP_ALIVE_ENABLED = "keep_alive_enabled"
     private const val KEY_AUTO_START_BOOT = "auto_start_boot"
@@ -132,7 +142,7 @@ object FramingRepository {
     private var videoAnchorPosMs: Long = 0L
 
     @Volatile
-    private var videoAnchorWallMs: Long = System.currentTimeMillis()
+    private var videoAnchorWallMs: Long = SystemClock.elapsedRealtime()
 
     @Volatile
     private var initialized = false
@@ -164,7 +174,7 @@ object FramingRepository {
                 .toMutableList()
 
             // Migrate legacy active_source.png into library if not yet tracked
-            if (validPath != null && loadedLib.none { it.filePath == validPath }) {
+            if (validPath != null && loadedLib.none { it.filePath == validPath || it.thumbnailPath == validPath }) {
                 loadedLib.add(
                     0,
                     MediaItem(
@@ -222,9 +232,6 @@ object FramingRepository {
                 seekToken = prefs.getLong(KEY_SEEK_TOKEN, 0L)
             ).clamped()
             _state.value = loaded
-            if (loaded.imagePath != null) {
-                loadBitmapInternal(loaded.imagePath, loaded.imageVersion)
-            }
             persistLibraryAndPresets()
             registerXposedService()
             initialized = true
@@ -240,7 +247,7 @@ object FramingRepository {
                     xposedService = service
                     _xposedActive.value = true
                     _scopedPackages.value = runCatching { service.scope.sorted() }.getOrDefault(emptyList())
-                    syncAllToRemote(service, _state.value)
+                    scheduleFramingPublish()
                 }
 
                 override fun onServiceDied(service: XposedService) {
@@ -255,13 +262,42 @@ object FramingRepository {
         }
     }
 
+    private val _framingLocks = MutableStateFlow<Set<FramingParameter>>(emptySet())
+    val framingLocks = _framingLocks.asStateFlow()
+
+    fun toggleFramingLock(parameter: FramingParameter) {
+        val current = _framingLocks.value
+        _framingLocks.value = if (parameter in current) current - parameter else current + parameter
+    }
+
+    private val framingExecutor by lazy { ScheduledThreadPoolExecutor(1) }
+    private val framingPublishPending = AtomicBoolean(false)
+    private var syncedService: XposedService? = null
+    private var syncedVersion = -1L
+    private val persistFraming = Runnable { persist(_state.value) }
+
+    private fun scheduleFramingPublish() {
+        if (!framingPublishPending.compareAndSet(false, true)) return
+        framingExecutor.schedule({
+            framingPublishPending.set(false)
+            xposedService?.let { syncAllToRemote(it) }
+        }, 33L, TimeUnit.MILLISECONDS)
+    }
+
     fun update(clearPresetHighlight: Boolean = true, transform: (FramingState) -> FramingState) {
         val prev = _state.value
-        val next = transform(prev).clamped()
+        val candidate = transform(prev)
+        val locks = _framingLocks.value
+        val next = candidate.copy(
+            zoom = if (FramingParameter.ZOOM in locks) prev.zoom else candidate.zoom,
+            rotationDegrees = if (FramingParameter.ROTATION in locks) prev.rotationDegrees else candidate.rotationDegrees,
+            horizontal = if (FramingParameter.HORIZONTAL in locks) prev.horizontal else candidate.horizontal,
+            vertical = if (FramingParameter.VERTICAL in locks) prev.vertical else candidate.vertical
+        ).clamped()
         if (next == prev) return
 
         // Keep estimated video position anchor accurate across play/pause/speed/restart/seek transitions
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         if (next.imageVersion != prev.imageVersion || next.restartToken != prev.restartToken) {
             videoAnchorPosMs = 0L
             videoAnchorWallMs = now
@@ -277,11 +313,19 @@ object FramingRepository {
             _activePresetSlot.value = null
         }
         _state.value = next
-        persist(next)
-        xposedService?.let { writeRemotePrefs(it, next) }
+        val framingOnly = next.copy(zoom = prev.zoom, rotationDegrees = prev.rotationDegrees,
+            horizontal = prev.horizontal, vertical = prev.vertical) == prev
+        mainHandler.removeCallbacks(persistFraming)
+        if (framingOnly) {
+            mainHandler.postDelayed(persistFraming, 180L)
+            scheduleFramingPublish()
+        } else {
+            persist(next)
+            scheduleFramingPublish()
+        }
     }
 
-    fun estimatedVideoPositionMs(): Long = computeEstimatedPosition(_state.value, System.currentTimeMillis())
+    fun estimatedVideoPositionMs(): Long = computeEstimatedPosition(_state.value, SystemClock.elapsedRealtime())
 
     private fun computeEstimatedPosition(st: FramingState, nowMs: Long): Long {
         val dur = st.videoDurationMs
@@ -341,177 +385,88 @@ object FramingRepository {
             .apply()
     }
 
-    fun importMedia(context: Context, uri: Uri): Boolean {
-        val mime = context.contentResolver.getType(uri).orEmpty()
-        return if (mime.startsWith("video/")) {
-            importVideo(context, uri)
-        } else {
-            importImage(context, uri)
-        }
+    fun localVideoPath(state: FramingState): String? {
+        if (state.mediaType != MediaType.VIDEO) return null
+        return _library.value.firstOrNull {
+            it.type == MediaType.VIDEO && (it.filePath == state.imagePath || it.thumbnailPath == state.imagePath)
+        }?.filePath
     }
 
-    fun importVideo(context: Context, uri: Uri): Boolean {
+    suspend fun importMedia(context: Context, uri: Uri): Boolean {
         ensureInitialized(context)
         val app = context.applicationContext
-        val libDir = File(app.filesDir, LIBRARY_DIR_NAME).apply { mkdirs() }
+        val item = withContext(Dispatchers.IO) {
+            runCatching { prepareImport(app, uri) }.onFailure {
+                Log.w(TAG, "Media import failed", it)
+            }.getOrNull()
+        } ?: return false
+        _library.value = listOf(item) + _library.value
+        persistLibraryAndPresets()
+        activateMedia(item, resetFraming = true)
+        return true
+    }
+
+    private fun prepareImport(app: Context, uri: Uri): MediaItem? {
+        val video = app.contentResolver.getType(uri).orEmpty().startsWith("video/")
         val id = UUID.randomUUID().toString()
-        val videoFile = File(libDir, "$id.mp4")
-        val thumbFile = File(libDir, "${id}_thumb.png")
-
-        val copied = runCatching {
-            app.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(videoFile).use { out -> input.copyTo(out) }
-            } != null
-        }.getOrDefault(false)
-        if (!copied || !videoFile.isFile || videoFile.length() == 0L) {
-            runCatching { videoFile.delete() }
-            return false
-        }
-
-        val firstFrame = extractVideoThumbnail(videoFile)
-        val durationMs = extractVideoDurationMs(videoFile)
-        if (firstFrame != null) {
-            FileOutputStream(thumbFile).use { out ->
-                firstFrame.compress(Bitmap.CompressFormat.PNG, 95, out)
+        val dir = File(app.filesDir, LIBRARY_DIR_NAME).apply { mkdirs() }
+        val file = File(dir, if (video) "$id.mp4" else "$id.png")
+        val thumb = File(dir, "${id}_thumb.png")
+        var success = false
+        try {
+            var duration = 0L
+            if (video) {
+                app.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
+                    ?: return null
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(file.absolutePath)
+                    if (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) != "yes") return null
+                    duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                    val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                    val factor = (960f / maxOf(w, h, 1)).coerceAtMost(1f)
+                    val frame = if (android.os.Build.VERSION.SDK_INT >= 27 && w > 0 && h > 0) {
+                        retriever.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            (w * factor).toInt().coerceAtLeast(1), (h * factor).toInt().coerceAtLeast(1))
+                    } else retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    frame?.let { bitmap ->
+                        try { thumb.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 90, it) } }
+                        finally { bitmap.recycle() }
+                    }
+                } finally { retriever.release() }
+            } else {
+                val bitmap = decodeOrientedBitmap(app, uri) ?: return null
+                val encoded = try { file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+                    finally { bitmap.recycle() }
+                if (!encoded) return null
             }
+            success = true
+            return MediaItem(id, "${if (video) "Video" else "Image"} ${_library.value.size + 1}",
+                file.absolutePath, System.currentTimeMillis(), if (video) MediaType.VIDEO else MediaType.IMAGE,
+                thumb.takeIf { it.isFile && it.length() > 0 }?.absolutePath, duration)
+        } finally {
+            if (!success) { file.delete(); thumb.delete() }
         }
-
-        val item = MediaItem(
-            id = id,
-            name = "Video ${_library.value.size + 1}",
-            filePath = videoFile.absolutePath,
-            addedAt = System.currentTimeMillis(),
-            type = MediaType.VIDEO,
-            thumbnailPath = thumbFile.takeIf { it.isFile }?.absolutePath,
-            durationMs = durationMs
-        )
-        _library.value = listOf(item) + _library.value
-        persistLibraryAndPresets()
-
-        val version = System.currentTimeMillis()
-        synchronized(this) {
-            cachedBitmap = firstFrame
-            cachedVersion = version
-        }
-        xposedService?.let { service ->
-            syncFileToRemote(service, videoFile, REMOTE_VIDEO_NAME)
-            if (thumbFile.isFile) syncFileToRemote(service, thumbFile, REMOTE_IMAGE_NAME)
-        }
-        update {
-            it.copy(
-                imagePath = thumbFile.takeIf { f -> f.isFile }?.absolutePath ?: videoFile.absolutePath,
-                imageVersion = version,
-                mediaType = MediaType.VIDEO,
-                playing = true,
-                freezeFrame = false,
-                videoDurationMs = durationMs,
-                seekTargetMs = 0L,
-                zoom = 1.0f,
-                horizontal = 0.0f,
-                vertical = 0.0f
-            )
-        }
-        return true
     }
 
-    private fun extractVideoDurationMs(videoFile: File): Long = runCatching {
-        val retriever = MediaMetadataRetriever()
-        try {
-            retriever.setDataSource(videoFile.absolutePath)
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-        } finally {
-            runCatching { retriever.release() }
-        }
-    }.getOrDefault(0L)
-
-    private fun extractVideoThumbnail(videoFile: File): Bitmap? = runCatching {
-        val retriever = MediaMetadataRetriever()
-        try {
-            retriever.setDataSource(videoFile.absolutePath)
-            retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-        } finally {
-            runCatching { retriever.release() }
-        }
-    }.getOrNull()
-
-    fun importImage(context: Context, uri: Uri): Boolean {
-        ensureInitialized(context)
-        val app = context.applicationContext
-        val decoded = decodeOrientedBitmap(app, uri) ?: return false
-
-        val libDir = File(app.filesDir, LIBRARY_DIR_NAME).apply { mkdirs() }
-        val id = UUID.randomUUID().toString()
-        val targetFile = File(libDir, "$id.png")
-        val tmpFile = File(libDir, "$id.png.tmp")
-        FileOutputStream(tmpFile).use { out ->
-            decoded.compress(Bitmap.CompressFormat.PNG, 100, out)
-        }
-        if (!tmpFile.renameTo(targetFile)) {
-            tmpFile.copyTo(targetFile, overwrite = true)
-            tmpFile.delete()
-        }
-
-        val item = MediaItem(
-            id = id,
-            name = "Image ${_library.value.size + 1}",
-            filePath = targetFile.absolutePath,
-            addedAt = System.currentTimeMillis()
-        )
-        _library.value = listOf(item) + _library.value
-        persistLibraryAndPresets()
-
-        val version = System.currentTimeMillis()
-        synchronized(this) {
-            cachedBitmap = decoded
-            cachedVersion = version
-        }
-        xposedService?.let { syncImageFileToRemote(it, targetFile) }
+    private fun activateMedia(item: MediaItem, resetFraming: Boolean = false) {
+        val version = maxOf(System.currentTimeMillis(), _state.value.imageVersion + 1)
         update {
-            it.copy(
-                imagePath = targetFile.absolutePath,
-                imageVersion = version,
-                mediaType = MediaType.IMAGE,
-                zoom = 1.0f,
-                horizontal = 0.0f,
-                vertical = 0.0f
-            )
+            it.copy(imagePath = item.filePath, imageVersion = version, mediaType = item.type,
+                playing = true, freezeFrame = false, videoDurationMs = item.durationMs, seekTargetMs = 0,
+                zoom = if (resetFraming) 1f else it.zoom,
+                horizontal = if (resetFraming) 0f else it.horizontal,
+                vertical = if (resetFraming) 0f else it.vertical)
         }
-        return true
     }
 
     fun selectMediaItem(context: Context, itemId: String): Boolean {
         ensureInitialized(context)
         val item = _library.value.firstOrNull { it.id == itemId } ?: return false
-        return if (item.type == MediaType.VIDEO) {
-            val vFile = File(item.filePath)
-            if (!vFile.isFile) return false
-            val thumb = item.thumbnailPath?.let { File(it) }?.takeIf { it.isFile }
-            val bmp = thumb?.let { BitmapFactory.decodeFile(it.absolutePath) } ?: extractVideoThumbnail(vFile)
-            val durationMs = if (item.durationMs > 0L) item.durationMs else extractVideoDurationMs(vFile)
-            val version = System.currentTimeMillis()
-            synchronized(this) {
-                cachedBitmap = bmp
-                cachedVersion = version
-            }
-            xposedService?.let { service ->
-                syncFileToRemote(service, vFile, REMOTE_VIDEO_NAME)
-                if (thumb != null) syncFileToRemote(service, thumb, REMOTE_IMAGE_NAME)
-            }
-            update {
-                it.copy(
-                    imagePath = thumb?.absolutePath ?: vFile.absolutePath,
-                    imageVersion = version,
-                    mediaType = MediaType.VIDEO,
-                    playing = true,
-                    freezeFrame = false,
-                    videoDurationMs = durationMs,
-                    seekTargetMs = 0L
-                )
-            }
-            true
-        } else {
-            switchActiveImageFile(File(item.filePath))
-        }
+        if (!File(item.filePath).isFile) return false
+        activateMedia(item)
+        return true
     }
 
     fun deleteMediaItem(context: Context, itemId: String) {
@@ -521,7 +476,7 @@ object FramingRepository {
         _library.value = remaining
 
         // Clear any presets and playlist items pointing to this file
-        val updatedPresets = _presets.value.filterValues { it.imagePath != existing.filePath }
+        val updatedPresets = _presets.value.filterValues { it.imagePath != existing.filePath && it.imagePath != existing.thumbnailPath }
         _presets.value = updatedPresets
         _playlist.value = _playlist.value.filterNot { it.mediaItemId == itemId }
         if (_playlist.value.isEmpty() && _playlistActive.value) {
@@ -532,16 +487,18 @@ object FramingRepository {
 
         runCatching { File(existing.filePath).delete() }
 
-        if (_state.value.imagePath == existing.filePath) {
+        existing.thumbnailPath?.let { runCatching { File(it).delete() } }
+        if (_state.value.imagePath == existing.filePath ||
+            (existing.thumbnailPath != null && _state.value.imagePath == existing.thumbnailPath)) {
             val fallback = remaining.firstOrNull()
             if (fallback != null) {
-                switchActiveImageFile(File(fallback.filePath))
+                activateMedia(fallback)
             } else {
                 synchronized(this) {
                     cachedBitmap = null
                     cachedVersion = -1L
                 }
-                update { it.copy(imagePath = null, imageVersion = 0L) }
+                update { it.copy(imagePath = null, imageVersion = 0L, mediaType = MediaType.IMAGE, videoDurationMs = 0L) }
             }
         }
     }
@@ -569,25 +526,14 @@ object FramingRepository {
     fun applyPreset(context: Context, slot: Int): Boolean {
         ensureInitialized(context)
         val preset = _presets.value[slot] ?: return false
-        val presetFile = preset.imagePath?.let { File(it) }?.takeIf { it.isFile }
-        val currentPath = _state.value.imagePath
-        var newVersion = _state.value.imageVersion
-
-        if (presetFile != null && presetFile.absolutePath != currentPath) {
-            val decoded = BitmapFactory.decodeFile(presetFile.absolutePath) ?: return false
-            newVersion = System.currentTimeMillis()
-            synchronized(this) {
-                cachedBitmap = decoded
-                cachedVersion = newVersion
-            }
-            xposedService?.let { syncImageFileToRemote(it, presetFile) }
+        if (preset.imagePath != null && preset.imagePath != _state.value.imagePath) {
+            val media = _library.value.firstOrNull { it.filePath == preset.imagePath || it.thumbnailPath == preset.imagePath }
+            if (media == null || !File(media.filePath).isFile) return false
+            activateMedia(media)
         }
-
         _activePresetSlot.value = slot
         update(clearPresetHighlight = false) {
             it.copy(
-                imagePath = presetFile?.absolutePath ?: it.imagePath,
-                imageVersion = newVersion,
                 aspectRatio = preset.aspectRatio,
                 zoom = preset.zoom,
                 horizontal = preset.horizontal,
@@ -608,27 +554,6 @@ object FramingRepository {
             _activePresetSlot.value = null
         }
         persistLibraryAndPresets()
-    }
-
-    private fun switchActiveImageFile(file: File): Boolean {
-        if (!file.isFile) return false
-        val decoded = BitmapFactory.decodeFile(file.absolutePath) ?: return false
-        val version = System.currentTimeMillis()
-        synchronized(this) {
-            cachedBitmap = decoded
-            cachedVersion = version
-        }
-        xposedService?.let { syncImageFileToRemote(it, file) }
-        update {
-            it.copy(
-                imagePath = file.absolutePath,
-                imageVersion = version,
-                mediaType = MediaType.IMAGE,
-                videoDurationMs = 0L,
-                seekTargetMs = 0L
-            )
-        }
-        return true
     }
 
     // ---- Playlist Management ----
@@ -772,12 +697,24 @@ object FramingRepository {
     fun getActiveBitmap(context: Context): Bitmap? {
         ensureInitialized(context)
         val current = _state.value
-        val path = current.imagePath ?: return null
+        val source = current.imagePath ?: return null
+        val path = if (current.mediaType == MediaType.VIDEO) {
+            _library.value.firstOrNull { it.filePath == source || it.thumbnailPath == source }?.thumbnailPath ?: return null
+        } else source
         val bmp = cachedBitmap
         if (bmp != null && !bmp.isRecycled && cachedVersion == current.imageVersion) {
             return bmp
         }
         return loadBitmapInternal(path, current.imageVersion)
+    }
+
+    fun getActivePreviewBitmap(context: Context): Bitmap? {
+        val source = getActiveBitmap(context) ?: return null
+        val largest = maxOf(source.width, source.height)
+        if (largest <= 1200) return source
+        val scale = 1200f / largest
+        return Bitmap.createScaledBitmap(source, (source.width * scale).toInt().coerceAtLeast(1),
+            (source.height * scale).toInt().coerceAtLeast(1), true)
     }
 
     fun reportHookHeartbeat(packageName: String, active: Boolean, width: Int, height: Int) {
@@ -799,35 +736,46 @@ object FramingRepository {
         mainHandler.postDelayed(hookStaleRunnable, 5500L)
     }
 
-    private fun syncAllToRemote(service: XposedService, state: FramingState) {
-        state.imagePath?.let { path ->
-            val f = File(path)
-            if (f.isFile) syncImageFileToRemote(service, f)
-        }
-        writeRemotePrefs(service, state)
-    }
-
-    private fun syncImageFileToRemote(service: XposedService, localFile: File) {
-        syncFileToRemote(service, localFile, REMOTE_IMAGE_NAME)
-    }
-
-    private fun syncFileToRemote(service: XposedService, localFile: File, remoteName: String) {
-        runCatching {
-            val pfd: ParcelFileDescriptor = service.openRemoteFile(remoteName)
-            pfd.use { descriptor ->
-                FileOutputStream(descriptor.fileDescriptor).use { out ->
-                    out.channel.truncate(0)
-                    FileInputStream(localFile).use { input ->
-                        input.copyTo(out)
-                    }
-                    out.flush()
-                }
+    private fun syncAllToRemote(service: XposedService) {
+        val snapshot = _state.value
+        val version = snapshot.imageVersion
+        val mediaChanged = service !== syncedService || version != syncedVersion
+        if (mediaChanged) {
+            val source = snapshot.imagePath
+            if (source != null && version > 0) {
+                if (snapshot.mediaType == MediaType.VIDEO) {
+                    val video = localVideoPath(snapshot) ?: return
+                    if (!syncFileToRemote(service, File(video), remoteVideoName(version))) return
+                    val thumb = _library.value.firstOrNull { it.filePath == video }?.thumbnailPath
+                    if (thumb != null) syncFileToRemote(service, File(thumb), remoteImageName(version))
+                } else if (!syncFileToRemote(service, File(source), remoteImageName(version))) return
             }
-            Log.i(TAG, "Synced $remoteName (${localFile.length()} bytes) to Xposed remote file")
-        }.onFailure {
-            Log.w(TAG, "Failed to sync $remoteName to Xposed remote file: ${it.message}")
+            syncedService = service
+            syncedVersion = version
+        }
+        val latest = _state.value
+        if (latest.imageVersion != version || xposedService !== service) return
+        writeRemotePrefs(service, latest)
+        if (!mediaChanged) return
+        // File descriptors already opened by clients remain valid after unlink.
+        runCatching {
+            service.listRemoteFiles().filter {
+                (it.startsWith(VIDEO_PREFIX) && it.endsWith(".mp4") && it != remoteVideoName(version)) ||
+                    (it.startsWith("image_") && it.endsWith(".png") && it != remoteImageName(version)) ||
+                    it == "active_video.mp4" || it == REMOTE_IMAGE_NAME
+            }.forEach { service.deleteRemoteFile(it) }
         }
     }
+
+    private fun syncFileToRemote(service: XposedService, localFile: File, remoteName: String): Boolean = runCatching {
+        val pfd: ParcelFileDescriptor = service.openRemoteFile(remoteName)
+        ParcelFileDescriptor.AutoCloseOutputStream(pfd).use { out ->
+            out.channel.truncate(0)
+            FileInputStream(localFile).use { input -> input.copyTo(out, 128 * 1024) }
+        }
+        Log.i(TAG, "Synced $remoteName (${localFile.length()} bytes) to Xposed remote file")
+        true
+    }.onFailure { Log.w(TAG, "Failed to sync $remoteName", it) }.getOrDefault(false)
 
     private fun writeRemotePrefs(service: XposedService, state: FramingState) {
         runCatching {
@@ -853,6 +801,8 @@ object FramingRepository {
                 .putLong(KEY_VIDEO_DURATION_MS, state.videoDurationMs)
                 .putLong(KEY_SEEK_TARGET_MS, state.seekTargetMs)
                 .putLong(KEY_SEEK_TOKEN, state.seekToken)
+                .putLong(KEY_VIDEO_ANCHOR_POS, videoAnchorPosMs)
+                .putLong(KEY_VIDEO_ANCHOR_TIME, videoAnchorWallMs)
                 .apply()
         }.onFailure {
             Log.w(TAG, "Failed to write Xposed remote prefs: ${it.message}")

@@ -41,6 +41,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,6 +60,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.openvcam.R
 import io.github.openvcam.diagnostics.DiagnosticExporter
+import io.github.openvcam.model.FramingParameter
 import io.github.openvcam.model.FramingState
 import io.github.openvcam.overlay.FloatingControlService
 import io.github.openvcam.startup.CoreKeepAliveService
@@ -79,6 +85,7 @@ fun FramingScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val state by FramingRepository.state.collectAsState()
+    val framingLocks by FramingRepository.framingLocks.collectAsState()
     val library by FramingRepository.library.collectAsState()
     val presets by FramingRepository.presets.collectAsState()
     val activePresetSlot by FramingRepository.activePresetSlot.collectAsState()
@@ -108,20 +115,35 @@ fun FramingScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val activeBitmap = remember(state.imagePath, state.imageVersion) {
-        FramingRepository.getActiveBitmap(context)
+    val scope = rememberCoroutineScope()
+    val importError = stringResource(R.string.media_import_error)
+    var importing by remember { mutableStateOf(false) }
+    var videoAudible by rememberSaveable { mutableStateOf(false) }
+    val videoPath = remember(state.imagePath, state.mediaType, library) {
+        FramingRepository.localVideoPath(state)
+    }
+    val activeBitmap by produceState<android.graphics.Bitmap?>(null, state.imagePath, state.imageVersion) {
+        value = null
+        value = withContext(Dispatchers.IO) { FramingRepository.getActivePreviewBitmap(context) }
     }
 
     val mediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) {
-            FramingRepository.importMedia(context, uri)
+        if (uri != null && !importing) {
+            scope.launch {
+                importing = true
+                try {
+                    if (!FramingRepository.importMedia(context, uri)) {
+                        android.widget.Toast.makeText(context, importError, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                } finally { importing = false }
+            }
         }
     }
 
     val launchPicker = {
-        mediaPicker.launch(
+        if (!importing) mediaPicker.launch(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
         )
     }
@@ -235,6 +257,11 @@ fun FramingScreen(
                 AppTab.STUDIO -> StudioTab(
                     state = state,
                     activeBitmap = activeBitmap,
+                    videoPath = videoPath,
+                    videoAudible = videoAudible,
+                    onToggleVideoAudio = { videoAudible = !videoAudible },
+                    framingLocks = framingLocks,
+                    onToggleFramingLock = FramingRepository::toggleFramingLock,
                     onPickMedia = launchPicker,
                     onSelectAspect = { preset ->
                         FramingRepository.update { it.copy(aspectRatio = preset) }
@@ -242,8 +269,9 @@ fun FramingScreen(
                     onTransform = { dx, dy, zoomFactor, newRotation, viewSize ->
                         val bmp = activeBitmap ?: return@StudioTab
                         FramingRepository.update { current ->
-                            val nextZoom = FramingState.normalizeScale(current.zoom * zoomFactor)
-                            val rotated = if (newRotation != null) {
+                            val nextZoom = if (FramingParameter.ZOOM in framingLocks) current.zoom
+                                else FramingState.normalizeScale(current.zoom * zoomFactor)
+                            val rotated = if (newRotation != null && FramingParameter.ROTATION !in framingLocks) {
                                 current.copy(zoom = nextZoom, rotationDegrees = newRotation)
                             } else {
                                 current.copy(zoom = nextZoom)
@@ -276,7 +304,7 @@ fun FramingScreen(
                     },
                     onRestartVideo = {
                         FramingRepository.update(clearPresetHighlight = false) {
-                            it.copy(restartToken = it.restartToken + 1L, playing = true)
+                            it.copy(restartToken = it.restartToken + 1L, playing = true, freezeFrame = false)
                         }
                     },
                     onToggleLoop = {
@@ -306,7 +334,7 @@ fun FramingScreen(
                     activePath = state.imagePath,
                     presets = presets,
                     activePresetSlot = activePresetSlot,
-                    hasActiveMedia = activeBitmap != null,
+                    hasActiveMedia = state.imagePath != null,
                     playlist = playlist,
                     playlistActive = playlistActive,
                     playlistLoop = playlistLoop,

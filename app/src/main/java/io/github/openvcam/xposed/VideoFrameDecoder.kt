@@ -9,7 +9,8 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import io.github.libxposed.api.XposedModule
 import io.github.openvcam.store.FramingRepository
-import java.util.concurrent.atomic.AtomicBoolean
+import android.os.SystemClock
+import android.graphics.Matrix
 
 /**
  * Pure Android SDK (MediaExtractor + MediaCodec) MP4 decoder running inside
@@ -17,43 +18,50 @@ import java.util.concurrent.atomic.AtomicBoolean
  * play/pause, loop, speed, freeze-frame, and restart controls from [RemoteConfigBridge].
  */
 class VideoFrameDecoder(private val module: XposedModule) {
-    private val running = AtomicBoolean(false)
     private var worker: Thread? = null
+    @Volatile private var session = 0L
+    private var loadedVersion = -1L
+    private var nextRetryMs = 0L
+    @Volatile private var frame: Pair<Long, Bitmap>? = null
 
-    @Volatile
-    var latestFrame: Bitmap? = null
-        private set
+    fun frameFor(version: Long): Bitmap? = frame?.takeIf { it.first == version }?.second
 
-    @Volatile
-    private var loadedVersion: Long = -1L
-
+    @Synchronized
     fun ensureRunning(videoVersion: Long) {
-        if (running.get() && loadedVersion == videoVersion) return
+        if (loadedVersion == videoVersion && (worker?.isAlive == true || SystemClock.elapsedRealtime() < nextRetryMs)) return
         stop()
         loadedVersion = videoVersion
-        if (!running.compareAndSet(false, true)) return
-        worker = Thread({ decodeLoop(videoVersion) }, "OpenVCam-VideoDec").apply {
+        nextRetryMs = SystemClock.elapsedRealtime() + 3000
+        val token = session
+        worker = Thread({ decodeLoop(videoVersion, token) }, "OpenVCam-VideoDec").apply {
             isDaemon = true
             start()
         }
     }
 
+    @Synchronized
     fun stop() {
-        running.set(false)
+        if (worker == null) return
+        session++
         worker?.interrupt()
         worker = null
+        frame = null
+        loadedVersion = -1
     }
 
-    private fun decodeLoop(version: Long) {
+    private fun decodeLoop(version: Long, token: Long) {
         var pfd: ParcelFileDescriptor? = null
         var extractor: MediaExtractor? = null
         var codec: MediaCodec? = null
         var lastRestartToken = RemoteConfigBridge.currentState.restartToken
         var lastSeekToken = RemoteConfigBridge.currentState.seekToken
-        var decodeOneSeekFrame = false
+        var decodeOneSeekFrame = true
+        var discardBeforeUs = -1L
+        var ended = false
+        var scratch: IntArray? = null
 
         try {
-            pfd = module.openRemoteFile(FramingRepository.REMOTE_VIDEO_NAME)
+            pfd = module.openRemoteFile(FramingRepository.remoteVideoName(version))
             extractor = MediaExtractor().apply {
                 setDataSource(pfd.fileDescriptor)
             }
@@ -74,18 +82,30 @@ class VideoFrameDecoder(private val module: XposedModule) {
             }
             extractor.selectTrack(videoTrack)
             val mime = format.getString(MediaFormat.KEY_MIME)!!
-            codec = MediaCodec.createDecoderByType(mime).apply {
-                configure(format, null, null, 0)
-                start()
+            val rotation = if (format.containsKey(MediaFormat.KEY_ROTATION)) format.getInteger(MediaFormat.KEY_ROTATION) else 0
+            format.setInteger(MediaFormat.KEY_ROTATION, 0)
+            format.setInteger(MediaFormat.KEY_COLOR_FORMAT, android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+            codec = MediaCodec.createDecoderByType(mime)
+            codec.configure(format, null, null, 0)
+            codec.start()
+            val initial = RemoteConfigBridge.currentState
+            if (initial.videoAnchorTime > 0 && initial.videoDurationMs > 0) {
+                val elapsed = if (initial.playing && !initial.freezeFrame) {
+                    ((SystemClock.elapsedRealtime() - initial.videoAnchorTime).coerceAtLeast(0) * initial.playbackSpeed).toLong()
+                } else 0L
+                val raw = initial.videoAnchorPosition + elapsed
+                val pos = if (initial.loop) raw % initial.videoDurationMs else raw.coerceAtMost(initial.videoDurationMs)
+                discardBeforeUs = pos.coerceIn(0, (initial.videoDurationMs - 50).coerceAtLeast(0)) * 1000
+                extractor.seekTo(discardBeforeUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             }
             val bufferInfo = MediaCodec.BufferInfo()
             var inputEos = false
             var lastPtsUs = -1L
-            var lastWallMs = System.currentTimeMillis()
+            var lastWallMs = SystemClock.elapsedRealtime()
 
             Log.i(TAG, "Video decoder started: mime=$mime ver=$version")
 
-            while (running.get() && RemoteConfigBridge.currentState.imageVersion == version) {
+            while (session == token && RemoteConfigBridge.currentState.enabled && RemoteConfigBridge.currentState.imageVersion == version) {
                 val st = RemoteConfigBridge.currentState
 
                 // Handle restart request
@@ -96,23 +116,36 @@ class VideoFrameDecoder(private val module: XposedModule) {
                     inputEos = false
                     lastPtsUs = -1L
                     decodeOneSeekFrame = true
+                    discardBeforeUs = -1L
+                    ended = false
                 }
 
                 // Handle seek request
                 if (st.seekToken != lastSeekToken) {
                     lastSeekToken = st.seekToken
-                    val targetUs = (st.seekTargetMs.coerceAtLeast(0L)) * 1000L
-                    extractor.seekTo(targetUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                    val targetUs = st.seekTargetMs.coerceIn(0L, (st.videoDurationMs - 50).coerceAtLeast(0)) * 1000L
+                    extractor.seekTo(targetUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                     codec.flush()
                     inputEos = false
                     lastPtsUs = -1L
                     decodeOneSeekFrame = true
+                    discardBeforeUs = targetUs
+                    ended = false
+                }
+
+                if (ended) {
+                    if (!st.loop) { Thread.sleep(50); continue }
+                    extractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                    codec.flush()
+                    inputEos = false
+                    lastPtsUs = -1L
+                    ended = false
                 }
 
                 // Pause or freeze frame (still allow decoding 1 frame after a seek)
                 if ((!st.playing || st.freezeFrame) && !decodeOneSeekFrame) {
                     Thread.sleep(40L)
-                    lastWallMs = System.currentTimeMillis()
+                    lastWallMs = SystemClock.elapsedRealtime()
                     continue
                 }
 
@@ -136,42 +169,40 @@ class VideoFrameDecoder(private val module: XposedModule) {
                 val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000L)
                 if (outIdx >= 0) {
                     val isEos = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                    val img = runCatching { codec.getOutputImage(outIdx) }.getOrNull()
-                    if (img != null) {
-                        try {
-                            val bmp = yuvImageToBitmap(img)
-                            if (bmp != null) {
-                                latestFrame = bmp
-                                decodeOneSeekFrame = false
+                    val pts = bufferInfo.presentationTimeUs
+                    val shouldRender = bufferInfo.size > 0 && (discardBeforeUs < 0L || pts >= discardBeforeUs)
+                    try {
+                        if (shouldRender) codec.getOutputImage(outIdx)?.use { img ->
+                            val crop = img.cropRect
+                            val step = maxOf(1, (maxOf(crop.width(), crop.height()) + 959) / 960)
+                            val count = (crop.width() / step) * (crop.height() / step)
+                            val pixels = scratch?.takeIf { it.size >= count } ?: IntArray(count).also { scratch = it }
+                            var bitmap = yuvImageToBitmap(img, step, pixels)
+                            if (bitmap != null && rotation != 0) {
+                                val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height,
+                                    Matrix().apply { postRotate(rotation.toFloat()) }, true)
+                                if (rotated !== bitmap) bitmap.recycle()
+                                bitmap = rotated
                             }
-                        } finally {
-                            img.close()
+                            if (bitmap != null) {
+                                if (lastPtsUs >= 0 && pts > lastPtsUs) {
+                                    val delay = ((pts - lastPtsUs) / 1000f / st.playbackSpeed).toLong().coerceAtMost(250)
+                                    val remaining = delay - (SystemClock.elapsedRealtime() - lastWallMs)
+                                    if (remaining > 0) Thread.sleep(remaining)
+                                }
+                                synchronized(this) {
+                                    if (session == token) frame = version to bitmap
+                                }
+                                discardBeforeUs = -1L
+                                decodeOneSeekFrame = false
+                                lastPtsUs = pts
+                                lastWallMs = SystemClock.elapsedRealtime()
+                            }
                         }
-                    }
-                    codec.releaseOutputBuffer(outIdx, false)
-
-                    // Pace playback according to PTS and playbackSpeed
-                    if (lastPtsUs >= 0L && bufferInfo.presentationTimeUs > lastPtsUs) {
-                        val deltaMs = ((bufferInfo.presentationTimeUs - lastPtsUs) / 1000L)
-                        val speed = st.playbackSpeed.coerceIn(0.5f, 2.0f)
-                        val targetDelayMs = (deltaMs / speed).toLong().coerceIn(5L, 250L)
-                        val elapsed = System.currentTimeMillis() - lastWallMs
-                        if (targetDelayMs > elapsed) {
-                            Thread.sleep(targetDelayMs - elapsed)
-                        }
-                    }
-                    lastPtsUs = bufferInfo.presentationTimeUs
-                    lastWallMs = System.currentTimeMillis()
-
+                    } finally { codec.releaseOutputBuffer(outIdx, false) }
                     if (isEos) {
-                        if (st.loop) {
-                            extractor.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-                            codec.flush()
-                            inputEos = false
-                            lastPtsUs = -1L
-                        } else {
-                            Thread.sleep(100L)
-                        }
+                        ended = true
+                        discardBeforeUs = -1
                     }
                 }
             }
@@ -184,13 +215,13 @@ class VideoFrameDecoder(private val module: XposedModule) {
             runCatching { codec?.release() }
             runCatching { extractor?.release() }
             runCatching { pfd?.close() }
-            running.set(false)
         }
     }
 
-    private fun yuvImageToBitmap(image: Image): Bitmap? {
-        val w = image.width
-        val h = image.height
+    private fun yuvImageToBitmap(image: Image, step: Int, pixels: IntArray): Bitmap? {
+        val crop = image.cropRect
+        val w = crop.width()
+        val h = crop.height()
         if (w <= 0 || h <= 0 || image.planes.size < 3) return null
 
         val yPlane = image.planes[0]
@@ -208,22 +239,20 @@ class VideoFrameDecoder(private val module: XposedModule) {
         val vRowStride = vPlane.rowStride
         val vPixStride = vPlane.pixelStride
 
-        // Downscale 2x if > 1280 to keep CPU light on mobile devices
-        val step = if (w > 1280 || h > 1280) 2 else 1
         val outW = w / step
         val outH = h / step
-        val pixels = IntArray(outW * outH)
+        if (outW <= 0 || outH <= 0) return null
 
         var idx = 0
         for (j in 0 until outH) {
-            val sy = j * step
+            val sy = crop.top + j * step
             val yRow = sy * yRowStride
             val uvRow = (sy shr 1)
             val uRow = uvRow * uRowStride
             val vRow = uvRow * vRowStride
 
             for (i in 0 until outW) {
-                val sx = i * step
+                val sx = crop.left + i * step
                 val y = (yBuf.get(yRow + sx * yPixStride).toInt() and 0xFF) - 16
                 val uvCol = sx shr 1
                 val u = (uBuf.get(uRow + uvCol * uPixStride).toInt() and 0xFF) - 128

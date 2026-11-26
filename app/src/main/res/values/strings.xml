@@ -154,4 +154,10 @@
 
     <string name="onboarding_step3_title">Floating Panel &amp; Presets</string>
     <string name="onboarding_step3_desc">Turn on the floating controller to adjust framing live over camera apps and switch between P1–P4 quick presets instantly.</string>
+    <string name="framing_apply">Apply</string>
+    <string name="framing_input_range">Range: %1$d to %2$d</string>
+    <string name="framing_lock">Lock %1$s</string>
+    <string name="framing_unlock">Unlock %1$s</string>
+    <string name="video_preview_audio">Preview sound</string>
+    <string name="media_import_error">Could not import this media file.</string>
 </resources>

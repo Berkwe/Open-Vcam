@@ -12,63 +12,59 @@ import java.io.ByteArrayOutputStream
  */
 object YuvJpegConverter {
 
-    /**
-     * Converts an ARGB_8888 [bitmap] into an Android [Image] of format YUV_420_888
-     * respecting each plane's exact rowStride and pixelStride.
-     */
-    fun writeBitmapToYuv420888(bitmap: Bitmap, image: Image) {
-        val width = image.width
-        val height = image.height
-        val src = if (bitmap.width == width && bitmap.height == height) {
-            bitmap
-        } else {
-            Bitmap.createScaledBitmap(bitmap, width, height, true)
+    /** Reuse planar YUV for repeated camera frames. ImageWriter still receives fresh buffers. */
+    class PlanarFrame(private val width: Int, private val height: Int) {
+        private val chromaW = (width + 1) / 2
+        private val chromaH = (height + 1) / 2
+        private val pixels = IntArray(width * height)
+        private val y = ByteArray(width * height)
+        private val u = ByteArray(chromaW * chromaH)
+        private val v = ByteArray(chromaW * chromaH)
+
+        fun update(bitmap: Bitmap) {
+            bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+            for (row in 0 until height) {
+                val start = row * width
+                for (col in 0 until width) {
+                    val i = start + col
+                    val color = pixels[i]
+                    val r = (color ushr 16) and 255
+                    val g = (color ushr 8) and 255
+                    val b = color and 255
+                    y[i] = (((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).toByte()
+                    if (row % 2 == 0 && col % 2 == 0) {
+                        val uv = (row / 2) * chromaW + col / 2
+                        u[uv] = (((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128).toByte()
+                        v[uv] = (((112 * r - 94 * g - 18 * b + 128) shr 8) + 128).toByte()
+                    }
+                }
+            }
         }
-        val pixels = IntArray(width * height)
-        src.getPixels(pixels, 0, width, 0, 0, width, height)
-        if (src !== bitmap) src.recycle()
 
-        val planes = image.planes
-        val yBuf = planes[0].buffer
-        val uBuf = planes[1].buffer
-        val vBuf = planes[2].buffer
+        fun writeTo(image: Image) {
+            val planes = image.planes
+            copyPlane(planes[0], y, width, height)
+            copyPlane(planes[1], u, chromaW, chromaH)
+            copyPlane(planes[2], v, chromaW, chromaH)
+        }
 
-        val yRowStride = planes[0].rowStride
-        val yPixelStride = planes[0].pixelStride
-        val uRowStride = planes[1].rowStride
-        val uPixelStride = planes[1].pixelStride
-        val vRowStride = planes[2].rowStride
-        val vPixelStride = planes[2].pixelStride
-
-        yBuf.rewind()
-        uBuf.rewind()
-        vBuf.rewind()
-
-        for (j in 0 until height) {
-            val yRowOffset = j * yRowStride
-            val uvRow = j shr 1
-            val uRowOffset = uvRow * uRowStride
-            val vRowOffset = uvRow * vRowStride
-            val rowIdx = j * width
-
-            for (i in 0 until width) {
-                val argb = pixels[rowIdx + i]
-                val r = (argb shr 16) and 0xFF
-                val g = (argb shr 8) and 0xFF
-                val b = argb and 0xFF
-
-                // BT.601 full-range YUV
-                val y = ((66 * r + 129 * g + 25 * b + 128) shr 8) + 16
-                yBuf.put(yRowOffset + i * yPixelStride, y.coerceIn(0, 255).toByte())
-
-                if ((j and 1) == 0 && (i and 1) == 0) {
-                    val u = ((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128
-                    val v = ((112 * r - 94 * g - 18 * b + 128) shr 8) + 128
-                    val uvCol = i shr 1
-                    val uPos = uRowOffset + uvCol * uPixelStride
-                    val vPos = vRowOffset + uvCol * vPixelStride
-                    if (uPos < uBuf.capacity()) uBuf.put(uPos, u.coerceIn(0, 255).toByte())
-                    if (vPos < vBuf.capacity()) vBuf.put(vPos, v.coerceIn(0, 255).toByte())
+        private fun copyPlane(plane: Image.Plane, src: ByteArray, cols: Int, rows: Int) {
+            val dest = plane.buffer
+            val rowStride = plane.rowStride
+            val pixelStride = plane.pixelStride
+            if (pixelStride == 1 && rowStride == cols && dest.limit() >= src.size) {
+                dest.position(0)
+                dest.put(src)
+                return
+            }
+            for (row in 0 until rows) {
+                val dstOffset = row * rowStride
+                val srcOffset = row * cols
+                if (pixelStride == 1) {
+                    dest.position(dstOffset)
+                    dest.put(src, srcOffset, cols)
+                } else {
+                    for (col in 0 until cols) dest.put(dstOffset + col * pixelStride, src[srcOffset + col])
                 }
             }
         }
