@@ -80,6 +80,8 @@ class FloatingControlService : Service() {
     private var playPauseBtn: TextView? = null
     private var speedBtn: TextView? = null
     private var freezeBtn: TextView? = null
+    private var playlistRow: LinearLayout? = null
+    private var playlistToggleBtn: TextView? = null
     private val presetButtons = mutableMapOf<Int, TextView>()
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -297,6 +299,16 @@ class FloatingControlService : Service() {
                 updatePresetButtons()
             }
         }
+        serviceScope.launch {
+            FramingRepository.playlist.collect {
+                updatePlaylistControls()
+            }
+        }
+        serviceScope.launch {
+            FramingRepository.playlistActive.collect {
+                updatePlaylistControls()
+            }
+        }
         return true
     }
 
@@ -470,7 +482,7 @@ class FloatingControlService : Service() {
         panel.addView(presetRow)
         updatePresetButtons()
 
-        // Video controls row (only visible when MP4 active)
+        // Video controls row (only visible when MP4 active): -5s, Play/Pause, +5s, Speed, Freeze
         val vRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             visibility = View.GONE
@@ -481,13 +493,14 @@ class FloatingControlService : Service() {
                 topMargin = dp(6)
             }
         }
+        val seekBack = makeVideoMiniButton("⏪") {
+            FramingRepository.seekVideoBy(-5_000L)
+        }
         val pp = makeVideoMiniButton("⏸") {
             FramingRepository.update(clearPresetHighlight = false) { it.copy(playing = !it.playing) }
         }
-        val rst = makeVideoMiniButton("⏮") {
-            FramingRepository.update(clearPresetHighlight = false) {
-                it.copy(restartToken = it.restartToken + 1L, playing = true)
-            }
+        val seekFwd = makeVideoMiniButton("⏩") {
+            FramingRepository.seekVideoBy(5_000L)
         }
         val spd = makeVideoMiniButton("1×") {
             val speeds = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
@@ -502,12 +515,44 @@ class FloatingControlService : Service() {
         playPauseBtn = pp
         speedBtn = spd
         freezeBtn = frz
+        vRow.addView(seekBack)
         vRow.addView(pp)
-        vRow.addView(rst)
+        vRow.addView(seekFwd)
         vRow.addView(spd)
         vRow.addView(frz)
         videoRow = vRow
         panel.addView(vRow)
+
+        // Playlist controls row (only visible when playlist is non-empty)
+        val plRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(6)
+            }
+        }
+        val plPrev = makeVideoMiniButton("⏮") {
+            FramingRepository.playlistPrev(this@FloatingControlService)
+        }
+        val plToggle = makeVideoMiniButton("▶ ${getString(R.string.overlay_playlist_short)}") {
+            FramingRepository.setPlaylistActive(
+                this@FloatingControlService,
+                !FramingRepository.playlistActive.value
+            )
+        }
+        val plNext = makeVideoMiniButton("⏭") {
+            FramingRepository.playlistNext(this@FloatingControlService)
+        }
+        playlistToggleBtn = plToggle
+        plRow.addView(plPrev)
+        plRow.addView(plToggle)
+        plRow.addView(plNext)
+        playlistRow = plRow
+        panel.addView(plRow)
+        updatePlaylistControls()
 
         // Footer button
         val openAppBtn = TextView(this).apply {
@@ -723,6 +768,21 @@ class FloatingControlService : Service() {
     private fun updateAlphaLabel() {
         val pct = (alphaLevels[alphaIndex] * 100f).roundToInt()
         alphaButton?.contentDescription = getString(R.string.overlay_opacity_cd, pct)
+    }
+
+    private fun updatePlaylistControls() {
+        val list = FramingRepository.playlist.value
+        val active = FramingRepository.playlistActive.value
+        playlistRow?.visibility = if (list.isNotEmpty()) View.VISIBLE else View.GONE
+        playlistToggleBtn?.apply {
+            val tag = getString(R.string.overlay_playlist_short)
+            text = if (active) "⏹ $tag" else "▶ $tag"
+            setTextColor(if (active) palette.onPrimary else palette.onSurface)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(if (active) palette.primary else palette.buttonBg)
+            }
+        }
     }
 
     private fun updatePresetButtons() {

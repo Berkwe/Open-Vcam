@@ -49,6 +49,8 @@ class VideoFrameDecoder(private val module: XposedModule) {
         var extractor: MediaExtractor? = null
         var codec: MediaCodec? = null
         var lastRestartToken = RemoteConfigBridge.currentState.restartToken
+        var lastSeekToken = RemoteConfigBridge.currentState.seekToken
+        var decodeOneSeekFrame = false
 
         try {
             pfd = module.openRemoteFile(FramingRepository.REMOTE_VIDEO_NAME)
@@ -93,10 +95,22 @@ class VideoFrameDecoder(private val module: XposedModule) {
                     codec.flush()
                     inputEos = false
                     lastPtsUs = -1L
+                    decodeOneSeekFrame = true
                 }
 
-                // Pause or freeze frame
-                if (!st.playing || st.freezeFrame) {
+                // Handle seek request
+                if (st.seekToken != lastSeekToken) {
+                    lastSeekToken = st.seekToken
+                    val targetUs = (st.seekTargetMs.coerceAtLeast(0L)) * 1000L
+                    extractor.seekTo(targetUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                    codec.flush()
+                    inputEos = false
+                    lastPtsUs = -1L
+                    decodeOneSeekFrame = true
+                }
+
+                // Pause or freeze frame (still allow decoding 1 frame after a seek)
+                if ((!st.playing || st.freezeFrame) && !decodeOneSeekFrame) {
                     Thread.sleep(40L)
                     lastWallMs = System.currentTimeMillis()
                     continue
@@ -128,6 +142,7 @@ class VideoFrameDecoder(private val module: XposedModule) {
                             val bmp = yuvImageToBitmap(img)
                             if (bmp != null) {
                                 latestFrame = bmp
+                                decodeOneSeekFrame = false
                             }
                         } finally {
                             img.close()

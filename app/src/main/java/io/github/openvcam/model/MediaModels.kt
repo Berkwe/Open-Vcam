@@ -19,7 +19,8 @@ data class MediaItem(
     val filePath: String,
     val addedAt: Long,
     val type: MediaType = MediaType.IMAGE,
-    val thumbnailPath: String? = null
+    val thumbnailPath: String? = null,
+    val durationMs: Long = 0L
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -28,6 +29,7 @@ data class MediaItem(
         .put("addedAt", addedAt)
         .put("type", type.name)
         .put("thumbnailPath", thumbnailPath ?: "")
+        .put("durationMs", durationMs)
 
     companion object {
         fun fromJson(obj: JSONObject): MediaItem? {
@@ -37,13 +39,15 @@ data class MediaItem(
             val addedAt = obj.optLong("addedAt", 0L)
             val type = MediaType.fromName(obj.optString("type", "IMAGE"))
             val thumb = obj.optString("thumbnailPath", "").ifEmpty { null }
+            val durationMs = obj.optLong("durationMs", 0L).coerceAtLeast(0L)
             return MediaItem(
                 id = id,
                 name = name,
                 filePath = path,
                 addedAt = addedAt,
                 type = type,
-                thumbnailPath = thumb
+                thumbnailPath = thumb,
+                durationMs = durationMs
             )
         }
 
@@ -54,6 +58,46 @@ data class MediaItem(
         }
 
         fun listFromJsonString(raw: String?): List<MediaItem> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return runCatching {
+                val arr = JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        fromJson(arr.getJSONObject(i))?.let { add(it) }
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
+}
+
+data class PlaylistItem(
+    val id: String,
+    val mediaItemId: String,
+    val imageDurationSec: Int = DEFAULT_IMAGE_DURATION_SEC
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("mediaItemId", mediaItemId)
+        .put("imageDurationSec", imageDurationSec)
+
+    companion object {
+        const val DEFAULT_IMAGE_DURATION_SEC = 5
+
+        fun fromJson(obj: JSONObject): PlaylistItem? {
+            val id = obj.optString("id", "").ifEmpty { return null }
+            val mediaId = obj.optString("mediaItemId", "").ifEmpty { return null }
+            val dur = obj.optInt("imageDurationSec", DEFAULT_IMAGE_DURATION_SEC).coerceIn(1, 300)
+            return PlaylistItem(id = id, mediaItemId = mediaId, imageDurationSec = dur)
+        }
+
+        fun listToJsonString(items: List<PlaylistItem>): String {
+            val arr = JSONArray()
+            items.forEach { arr.put(it.toJson()) }
+            return arr.toString()
+        }
+
+        fun listFromJsonString(raw: String?): List<PlaylistItem> {
             if (raw.isNullOrBlank()) return emptyList()
             return runCatching {
                 val arr = JSONArray(raw)
@@ -95,7 +139,7 @@ data class FramingPreset(
             return FramingPreset(
                 slot = slot,
                 imagePath = path,
-                aspectRatio = AspectRatioPreset.fromName(obj.optString("aspect", null)),
+                aspectRatio = AspectRatioPreset.fromName(obj.optString("aspect", "")),
                 zoom = obj.optDouble("zoom", 1.0).toFloat(),
                 horizontal = obj.optDouble("horizontal", 0.0).toFloat(),
                 vertical = obj.optDouble("vertical", 0.0).toFloat(),

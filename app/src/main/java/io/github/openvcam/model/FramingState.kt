@@ -40,7 +40,10 @@ data class FramingState(
     val loop: Boolean = true,
     val playbackSpeed: Float = 1.0f,
     val freezeFrame: Boolean = false,
-    val restartToken: Long = 0L
+    val restartToken: Long = 0L,
+    val videoDurationMs: Long = 0L,
+    val seekTargetMs: Long = 0L,
+    val seekToken: Long = 0L
 ) {
     fun clamped(): FramingState = copy(
         zoom = zoom.coerceIn(MIN_ZOOM, MAX_ZOOM),
@@ -48,7 +51,9 @@ data class FramingState(
         vertical = vertical.coerceIn(-1f, 1f),
         rotationDegrees = normalizeRotation(rotationDegrees),
         targetFps = targetFps.coerceIn(10, 60),
-        playbackSpeed = playbackSpeed.coerceIn(0.5f, 2.0f)
+        playbackSpeed = playbackSpeed.coerceIn(0.5f, 2.0f),
+        videoDurationMs = videoDurationMs.coerceAtLeast(0L),
+        seekTargetMs = if (videoDurationMs > 0L) seekTargetMs.coerceIn(0L, videoDurationMs) else seekTargetMs.coerceAtLeast(0L)
     )
 
     /**

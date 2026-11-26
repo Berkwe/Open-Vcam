@@ -83,6 +83,10 @@ fun FramingScreen(
     val xposedConnected by FramingRepository.xposedServiceConnected.collectAsState()
     val scopedPackages by FramingRepository.scopedPackages.collectAsState()
     val overlayRunning by FloatingControlService.isRunning.collectAsState()
+    val playlist by FramingRepository.playlist.collectAsState()
+    val playlistActive by FramingRepository.playlistActive.collectAsState()
+    val playlistLoop by FramingRepository.playlistLoop.collectAsState()
+    val playlistIndex by FramingRepository.playlistIndex.collectAsState()
 
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
@@ -285,7 +289,9 @@ fun FramingScreen(
                         FramingRepository.update(clearPresetHighlight = false) {
                             it.copy(freezeFrame = !it.freezeFrame)
                         }
-                    }
+                    },
+                    onSeekTo = { posMs -> FramingRepository.seekVideoTo(posMs) },
+                    onSeekBy = { deltaMs -> FramingRepository.seekVideoBy(deltaMs) }
                 )
 
                 AppTab.LIBRARY -> LibraryTab(
@@ -294,12 +300,24 @@ fun FramingScreen(
                     presets = presets,
                     activePresetSlot = activePresetSlot,
                     hasActiveMedia = activeBitmap != null,
+                    playlist = playlist,
+                    playlistActive = playlistActive,
+                    playlistLoop = playlistLoop,
+                    playlistIndex = playlistIndex,
                     onApplyPreset = { slot -> FramingRepository.applyPreset(context, slot) },
                     onSavePreset = { slot -> FramingRepository.savePreset(slot) },
                     onClearPreset = { slot -> FramingRepository.clearPreset(slot) },
                     onSelectMedia = { id -> FramingRepository.selectMediaItem(context, id) },
                     onDeleteMedia = { id -> FramingRepository.deleteMediaItem(context, id) },
-                    onAddMedia = launchPicker
+                    onAddMedia = launchPicker,
+                    onAddToPlaylist = { id -> FramingRepository.addToPlaylist(id) },
+                    onRemoveFromPlaylist = { id -> FramingRepository.removeFromPlaylist(id) },
+                    onMovePlaylistItem = { idx, delta -> FramingRepository.movePlaylistItem(idx, delta) },
+                    onClearPlaylist = { FramingRepository.clearPlaylist() },
+                    onTogglePlaylistActive = { FramingRepository.setPlaylistActive(context, !playlistActive) },
+                    onTogglePlaylistLoop = { FramingRepository.setPlaylistLoop(!playlistLoop) },
+                    onPlaylistPrev = { FramingRepository.playlistPrev(context) },
+                    onPlaylistNext = { FramingRepository.playlistNext(context) }
                 )
 
                 AppTab.SETTINGS -> SettingsTab(

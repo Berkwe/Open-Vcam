@@ -7,6 +7,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
@@ -18,6 +20,7 @@ import io.github.openvcam.model.FramingPreset
 import io.github.openvcam.model.FramingState
 import io.github.openvcam.model.MediaItem
 import io.github.openvcam.model.MediaType
+import io.github.openvcam.model.PlaylistItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,9 +55,14 @@ object FramingRepository {
     const val KEY_SPEED = "playback_speed"
     const val KEY_FREEZE = "freeze_frame"
     const val KEY_RESTART_TOKEN = "restart_token"
+    const val KEY_VIDEO_DURATION_MS = "video_duration_ms"
+    const val KEY_SEEK_TARGET_MS = "seek_target_ms"
+    const val KEY_SEEK_TOKEN = "seek_token"
     private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
     private const val KEY_LIBRARY_JSON = "library_json"
     private const val KEY_PRESETS_JSON = "presets_json"
+    private const val KEY_PLAYLIST_JSON = "playlist_json"
+    private const val KEY_PLAYLIST_LOOP = "playlist_loop"
     private const val LIBRARY_DIR_NAME = "library"
     private const val MAX_DECODE_DIM = 2048
 
@@ -78,6 +86,27 @@ object FramingRepository {
 
     private val _onboardingCompleted = MutableStateFlow(true)
     val onboardingCompleted: StateFlow<Boolean> = _onboardingCompleted.asStateFlow()
+
+    private val _playlist = MutableStateFlow<List<PlaylistItem>>(emptyList())
+    val playlist: StateFlow<List<PlaylistItem>> = _playlist.asStateFlow()
+
+    private val _playlistActive = MutableStateFlow(false)
+    val playlistActive: StateFlow<Boolean> = _playlistActive.asStateFlow()
+
+    private val _playlistLoop = MutableStateFlow(true)
+    val playlistLoop: StateFlow<Boolean> = _playlistLoop.asStateFlow()
+
+    private val _playlistIndex = MutableStateFlow(0)
+    val playlistIndex: StateFlow<Int> = _playlistIndex.asStateFlow()
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var playlistRunnable: Runnable? = null
+
+    @Volatile
+    private var videoAnchorPosMs: Long = 0L
+
+    @Volatile
+    private var videoAnchorWallMs: Long = System.currentTimeMillis()
 
     @Volatile
     private var initialized = false
@@ -126,6 +155,11 @@ object FramingRepository {
                 .filterValues { it.imagePath == null || File(it.imagePath).isFile }
             _presets.value = loadedPresets
 
+            val validMediaIds = loadedLib.map { it.id }.toSet()
+            _playlist.value = PlaylistItem.listFromJsonString(prefs.getString(KEY_PLAYLIST_JSON, null))
+                .filter { it.mediaItemId in validMediaIds }
+            _playlistLoop.value = prefs.getBoolean(KEY_PLAYLIST_LOOP, true)
+
             _onboardingCompleted.value = prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
 
             val savedRotation = if (prefs.contains(KEY_ROTATION_FLOAT)) {
@@ -154,7 +188,10 @@ object FramingRepository {
                 loop = prefs.getBoolean(KEY_LOOP, true),
                 playbackSpeed = prefs.getFloat(KEY_SPEED, 1.0f),
                 freezeFrame = prefs.getBoolean(KEY_FREEZE, false),
-                restartToken = prefs.getLong(KEY_RESTART_TOKEN, 0L)
+                restartToken = prefs.getLong(KEY_RESTART_TOKEN, 0L),
+                videoDurationMs = prefs.getLong(KEY_VIDEO_DURATION_MS, 0L),
+                seekTargetMs = prefs.getLong(KEY_SEEK_TARGET_MS, 0L),
+                seekToken = prefs.getLong(KEY_SEEK_TOKEN, 0L)
             ).clamped()
             _state.value = loaded
             if (loaded.imagePath != null) {
@@ -189,14 +226,53 @@ object FramingRepository {
     }
 
     fun update(clearPresetHighlight: Boolean = true, transform: (FramingState) -> FramingState) {
-        val next = transform(_state.value).clamped()
-        if (next == _state.value) return
+        val prev = _state.value
+        val next = transform(prev).clamped()
+        if (next == prev) return
+
+        // Keep estimated video position anchor accurate across play/pause/speed/restart/seek transitions
+        val now = System.currentTimeMillis()
+        if (next.imageVersion != prev.imageVersion || next.restartToken != prev.restartToken) {
+            videoAnchorPosMs = 0L
+            videoAnchorWallMs = now
+        } else if (next.seekToken != prev.seekToken) {
+            videoAnchorPosMs = next.seekTargetMs
+            videoAnchorWallMs = now
+        } else if (next.playing != prev.playing || next.freezeFrame != prev.freezeFrame || next.playbackSpeed != prev.playbackSpeed) {
+            videoAnchorPosMs = computeEstimatedPosition(prev, now)
+            videoAnchorWallMs = now
+        }
+
         if (clearPresetHighlight) {
             _activePresetSlot.value = null
         }
         _state.value = next
         persist(next)
         xposedService?.let { writeRemotePrefs(it, next) }
+    }
+
+    fun estimatedVideoPositionMs(): Long = computeEstimatedPosition(_state.value, System.currentTimeMillis())
+
+    private fun computeEstimatedPosition(st: FramingState, nowMs: Long): Long {
+        val dur = st.videoDurationMs
+        if (st.mediaType != MediaType.VIDEO || dur <= 0L) return 0L
+        if (!st.playing || st.freezeFrame) return videoAnchorPosMs.coerceIn(0L, dur)
+        val elapsed = ((nowMs - videoAnchorWallMs).coerceAtLeast(0L) * st.playbackSpeed).toLong()
+        val raw = videoAnchorPosMs + elapsed
+        return if (st.loop && dur > 0L) raw % dur else raw.coerceIn(0L, dur)
+    }
+
+    fun seekVideoTo(positionMs: Long) {
+        val dur = _state.value.videoDurationMs
+        val target = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
+        update(clearPresetHighlight = false) {
+            it.copy(seekTargetMs = target, seekToken = it.seekToken + 1L)
+        }
+    }
+
+    fun seekVideoBy(deltaMs: Long) {
+        val current = estimatedVideoPositionMs()
+        seekVideoTo(current + deltaMs)
     }
 
     fun resetFraming() {
@@ -247,6 +323,7 @@ object FramingRepository {
         }
 
         val firstFrame = extractVideoThumbnail(videoFile)
+        val durationMs = extractVideoDurationMs(videoFile)
         if (firstFrame != null) {
             FileOutputStream(thumbFile).use { out ->
                 firstFrame.compress(Bitmap.CompressFormat.PNG, 95, out)
@@ -259,7 +336,8 @@ object FramingRepository {
             filePath = videoFile.absolutePath,
             addedAt = System.currentTimeMillis(),
             type = MediaType.VIDEO,
-            thumbnailPath = thumbFile.takeIf { it.isFile }?.absolutePath
+            thumbnailPath = thumbFile.takeIf { it.isFile }?.absolutePath,
+            durationMs = durationMs
         )
         _library.value = listOf(item) + _library.value
         persistLibraryAndPresets()
@@ -280,6 +358,8 @@ object FramingRepository {
                 mediaType = MediaType.VIDEO,
                 playing = true,
                 freezeFrame = false,
+                videoDurationMs = durationMs,
+                seekTargetMs = 0L,
                 zoom = 1.0f,
                 horizontal = 0.0f,
                 vertical = 0.0f
@@ -287,6 +367,16 @@ object FramingRepository {
         }
         return true
     }
+
+    private fun extractVideoDurationMs(videoFile: File): Long = runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(videoFile.absolutePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrDefault(0L)
 
     private fun extractVideoThumbnail(videoFile: File): Bitmap? = runCatching {
         val retriever = MediaMetadataRetriever()
@@ -351,6 +441,7 @@ object FramingRepository {
             if (!vFile.isFile) return false
             val thumb = item.thumbnailPath?.let { File(it) }?.takeIf { it.isFile }
             val bmp = thumb?.let { BitmapFactory.decodeFile(it.absolutePath) } ?: extractVideoThumbnail(vFile)
+            val durationMs = if (item.durationMs > 0L) item.durationMs else extractVideoDurationMs(vFile)
             val version = System.currentTimeMillis()
             synchronized(this) {
                 cachedBitmap = bmp
@@ -366,7 +457,9 @@ object FramingRepository {
                     imageVersion = version,
                     mediaType = MediaType.VIDEO,
                     playing = true,
-                    freezeFrame = false
+                    freezeFrame = false,
+                    videoDurationMs = durationMs,
+                    seekTargetMs = 0L
                 )
             }
             true
@@ -381,9 +474,14 @@ object FramingRepository {
         val remaining = _library.value.filterNot { it.id == itemId }
         _library.value = remaining
 
-        // Clear any presets pointing to this file
+        // Clear any presets and playlist items pointing to this file
         val updatedPresets = _presets.value.filterValues { it.imagePath != existing.filePath }
         _presets.value = updatedPresets
+        _playlist.value = _playlist.value.filterNot { it.mediaItemId == itemId }
+        if (_playlist.value.isEmpty() && _playlistActive.value) {
+            stopPlaylistScheduler()
+            _playlistActive.value = false
+        }
         persistLibraryAndPresets()
 
         runCatching { File(existing.filePath).delete() }
@@ -479,10 +577,150 @@ object FramingRepository {
             it.copy(
                 imagePath = file.absolutePath,
                 imageVersion = version,
-                mediaType = MediaType.IMAGE
+                mediaType = MediaType.IMAGE,
+                videoDurationMs = 0L,
+                seekTargetMs = 0L
             )
         }
         return true
+    }
+
+    // ---- Playlist Management ----
+
+    fun addToPlaylist(mediaItemId: String) {
+        if (_library.value.none { it.id == mediaItemId }) return
+        val entry = PlaylistItem(
+            id = UUID.randomUUID().toString(),
+            mediaItemId = mediaItemId
+        )
+        _playlist.value = _playlist.value + entry
+        persistLibraryAndPresets()
+    }
+
+    fun removeFromPlaylist(playlistItemId: String) {
+        val next = _playlist.value.filterNot { it.id == playlistItemId }
+        _playlist.value = next
+        if (next.isEmpty()) {
+            stopPlaylistScheduler()
+            _playlistActive.value = false
+            _playlistIndex.value = 0
+        } else if (_playlistIndex.value >= next.size) {
+            _playlistIndex.value = 0
+        }
+        persistLibraryAndPresets()
+    }
+
+    fun movePlaylistItem(index: Int, delta: Int) {
+        val list = _playlist.value.toMutableList()
+        val target = index + delta
+        if (index !in list.indices || target !in list.indices) return
+        val item = list.removeAt(index)
+        list.add(target, item)
+        _playlist.value = list
+        if (_playlistIndex.value == index) {
+            _playlistIndex.value = target
+        } else if (_playlistIndex.value == target) {
+            _playlistIndex.value = index
+        }
+        persistLibraryAndPresets()
+    }
+
+    fun clearPlaylist() {
+        stopPlaylistScheduler()
+        _playlistActive.value = false
+        _playlistIndex.value = 0
+        _playlist.value = emptyList()
+        persistLibraryAndPresets()
+    }
+
+    fun setPlaylistLoop(loop: Boolean) {
+        _playlistLoop.value = loop
+        persistLibraryAndPresets()
+    }
+
+    fun setPlaylistActive(context: Context, active: Boolean) {
+        ensureInitialized(context)
+        if (!active || _playlist.value.isEmpty()) {
+            stopPlaylistScheduler()
+            _playlistActive.value = false
+            return
+        }
+        _playlistActive.value = true
+        val idx = _playlistIndex.value.coerceIn(0, _playlist.value.lastIndex)
+        activatePlaylistIndex(context, idx)
+    }
+
+    fun playlistNext(context: Context) {
+        ensureInitialized(context)
+        val list = _playlist.value
+        if (list.isEmpty()) return
+        val nextIdx = (_playlistIndex.value + 1) % list.size
+        activatePlaylistIndex(context, nextIdx)
+    }
+
+    fun playlistPrev(context: Context) {
+        ensureInitialized(context)
+        val list = _playlist.value
+        if (list.isEmpty()) return
+        val prevIdx = (_playlistIndex.value - 1 + list.size) % list.size
+        activatePlaylistIndex(context, prevIdx)
+    }
+
+    private fun activatePlaylistIndex(context: Context, index: Int) {
+        val list = _playlist.value
+        if (index !in list.indices) {
+            stopPlaylistScheduler()
+            _playlistActive.value = false
+            return
+        }
+        _playlistIndex.value = index
+        val entry = list[index]
+        val media = _library.value.firstOrNull { it.id == entry.mediaItemId }
+        if (media != null) {
+            selectMediaItem(context, media.id)
+        }
+        if (_playlistActive.value) {
+            scheduleNextPlaylistStep(context, entry, media)
+        }
+    }
+
+    private fun scheduleNextPlaylistStep(context: Context, entry: PlaylistItem, media: MediaItem?) {
+        stopPlaylistScheduler()
+        val delayMs = when {
+            media == null -> 1500L
+            media.type == MediaType.VIDEO -> {
+                val dur = if (media.durationMs > 0L) media.durationMs else 5000L
+                val speed = _state.value.playbackSpeed.coerceIn(0.5f, 2.0f)
+                (dur / speed).toLong().coerceAtLeast(2000L)
+            }
+            else -> entry.imageDurationSec * 1000L
+        }
+        val app = context.applicationContext
+        val r = Runnable {
+            if (!_playlistActive.value) return@Runnable
+            val list = _playlist.value
+            if (list.isEmpty()) {
+                _playlistActive.value = false
+                return@Runnable
+            }
+            val nextIdx = _playlistIndex.value + 1
+            if (nextIdx >= list.size) {
+                if (_playlistLoop.value) {
+                    activatePlaylistIndex(app, 0)
+                } else {
+                    _playlistActive.value = false
+                }
+            } else {
+                activatePlaylistIndex(app, nextIdx)
+            }
+        }
+        playlistRunnable = r
+        mainHandler.postDelayed(r, delayMs)
+    }
+
+    private fun stopPlaylistScheduler() {
+        playlistRunnable?.let { mainHandler.removeCallbacks(it) }
+        playlistRunnable = null
     }
 
     fun getActiveBitmap(context: Context): Bitmap? {
@@ -547,6 +785,9 @@ object FramingRepository {
                 .putFloat(KEY_SPEED, state.playbackSpeed)
                 .putBoolean(KEY_FREEZE, state.freezeFrame)
                 .putLong(KEY_RESTART_TOKEN, state.restartToken)
+                .putLong(KEY_VIDEO_DURATION_MS, state.videoDurationMs)
+                .putLong(KEY_SEEK_TARGET_MS, state.seekTargetMs)
+                .putLong(KEY_SEEK_TOKEN, state.seekToken)
                 .apply()
         }.onFailure {
             Log.w(TAG, "Failed to write Xposed remote prefs: ${it.message}")
@@ -630,6 +871,7 @@ object FramingRepository {
             .putString(KEY_LENS_FILTER, state.lensFilter.name)
             .putInt(KEY_TARGET_FPS, state.targetFps)
             .putString(KEY_MEDIA_TYPE, state.mediaType.name)
+            .putLong(KEY_VIDEO_DURATION_MS, state.videoDurationMs)
             .apply()
     }
 
@@ -638,6 +880,8 @@ object FramingRepository {
         app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putString(KEY_LIBRARY_JSON, MediaItem.listToJsonString(_library.value))
             .putString(KEY_PRESETS_JSON, FramingPreset.mapToJsonString(_presets.value))
+            .putString(KEY_PLAYLIST_JSON, PlaylistItem.listToJsonString(_playlist.value))
+            .putBoolean(KEY_PLAYLIST_LOOP, _playlistLoop.value)
             .apply()
     }
 }

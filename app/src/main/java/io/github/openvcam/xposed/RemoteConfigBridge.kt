@@ -156,7 +156,10 @@ object RemoteConfigBridge {
             loop = prefs.getBoolean(FramingRepository.KEY_LOOP, true),
             playbackSpeed = prefs.getFloat(FramingRepository.KEY_SPEED, 1.0f),
             freezeFrame = prefs.getBoolean(FramingRepository.KEY_FREEZE, false),
-            restartToken = prefs.getLong(FramingRepository.KEY_RESTART_TOKEN, 0L)
+            restartToken = prefs.getLong(FramingRepository.KEY_RESTART_TOKEN, 0L),
+            videoDurationMs = prefs.getLong(FramingRepository.KEY_VIDEO_DURATION_MS, 0L),
+            seekTargetMs = prefs.getLong(FramingRepository.KEY_SEEK_TARGET_MS, 0L),
+            seekToken = prefs.getLong(FramingRepository.KEY_SEEK_TOKEN, 0L)
         ).clamped()
     }
 }

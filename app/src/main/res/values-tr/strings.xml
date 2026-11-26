@@ -33,6 +33,23 @@
     <string name="video_restart">Başa sar</string>
     <string name="video_loop">Döngü</string>
     <string name="video_freeze">Dondur</string>
+    <string name="cd_seek_back_5s">5 saniye geri sar</string>
+    <string name="cd_seek_forward_5s">5 saniye ileri sar</string>
+
+    <!-- Playlist -->
+    <string name="section_playlist">Oynatma listesi (%1$d)</string>
+    <string name="playlist_empty_hint">Sıraya eklemek için yukarıdaki medyalardaki + simgesine dokun</string>
+    <string name="playlist_play">Başlat</string>
+    <string name="playlist_stop">Durdur</string>
+    <string name="playlist_clear">Temizle</string>
+    <string name="playlist_image_duration">%1$dsn</string>
+    <string name="cd_add_to_playlist">Oynatma listesine ekle</string>
+    <string name="cd_playlist_prev">Önceki öğe</string>
+    <string name="cd_playlist_next">Sonraki öğe</string>
+    <string name="cd_move_up">Yukarı taşı</string>
+    <string name="cd_move_down">Aşağı taşı</string>
+    <string name="cd_remove_playlist">Listeden çıkar</string>
+    <string name="overlay_playlist_short">LİSTE</string>
 
     <!-- Framing Sliders -->
     <string name="slider_zoom">Yakınlaştırma</string>

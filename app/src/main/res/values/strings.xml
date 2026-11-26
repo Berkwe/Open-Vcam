@@ -33,6 +33,23 @@
     <string name="video_restart">Restart</string>
     <string name="video_loop">Loop</string>
     <string name="video_freeze">Freeze</string>
+    <string name="cd_seek_back_5s">Seek back 5 seconds</string>
+    <string name="cd_seek_forward_5s">Seek forward 5 seconds</string>
+
+    <!-- Playlist -->
+    <string name="section_playlist">Playlist (%1$d)</string>
+    <string name="playlist_empty_hint">Tap the + icon on any media above to queue it</string>
+    <string name="playlist_play">Play</string>
+    <string name="playlist_stop">Stop</string>
+    <string name="playlist_clear">Clear</string>
+    <string name="playlist_image_duration">%1$ds</string>
+    <string name="cd_add_to_playlist">Add to playlist</string>
+    <string name="cd_playlist_prev">Previous item</string>
+    <string name="cd_playlist_next">Next item</string>
+    <string name="cd_move_up">Move up</string>
+    <string name="cd_move_down">Move down</string>
+    <string name="cd_remove_playlist">Remove from playlist</string>
+    <string name="overlay_playlist_short">PL</string>
 
     <!-- Framing Sliders -->
     <string name="slider_zoom">Zoom</string>

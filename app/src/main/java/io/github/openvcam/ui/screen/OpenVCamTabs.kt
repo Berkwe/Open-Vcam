@@ -27,20 +27,29 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.Launch
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.Forward5
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Replay5
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -57,11 +66,16 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,11 +93,15 @@ import io.github.openvcam.model.FramingPreset
 import io.github.openvcam.model.FramingState
 import io.github.openvcam.model.MediaItem
 import io.github.openvcam.model.MediaType
+import io.github.openvcam.model.PlaylistItem
+import io.github.openvcam.store.FramingRepository
 import io.github.openvcam.ui.AppLanguage
 import io.github.openvcam.ui.components.FramingPreviewCanvas
 import io.github.openvcam.ui.components.FramingSliders
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 @Composable
 private fun aspectPresetLabel(preset: AspectRatioPreset): String = when (preset) {
@@ -110,7 +128,9 @@ fun StudioTab(
     onRestartVideo: () -> Unit,
     onToggleLoop: () -> Unit,
     onCycleSpeed: () -> Unit,
-    onToggleFreeze: () -> Unit
+    onToggleFreeze: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onSeekBy: (Long) -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -205,87 +225,154 @@ fun StudioTab(
             }
         }
 
-        // Video playback controls (only when active media is MP4)
+        // Video playback & seek controls (only when active media is MP4)
         if (state.mediaType == MediaType.VIDEO) {
+            var estimatedPosMs by remember(state.imageVersion, state.seekToken, state.restartToken) {
+                mutableLongStateOf(FramingRepository.estimatedVideoPositionMs())
+            }
+            LaunchedEffect(state.imageVersion, state.playing, state.freezeFrame, state.playbackSpeed, state.seekToken, state.restartToken) {
+                while (true) {
+                    estimatedPosMs = FramingRepository.estimatedVideoPositionMs()
+                    if (!state.playing || state.freezeFrame) break
+                    delay(250L)
+                }
+            }
+
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    FilterChip(
-                        selected = state.playing,
-                        onClick = onTogglePlay,
-                        label = {
-                            Text(
-                                stringResource(
-                                    if (state.playing) R.string.video_pause else R.string.video_play
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = state.playing,
+                            onClick = onTogglePlay,
+                            label = {
+                                Text(
+                                    stringResource(
+                                        if (state.playing) R.string.video_pause else R.string.video_play
+                                    )
                                 )
-                            )
-                        },
-                        leadingIcon = {
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        )
+                        FilterChip(
+                            selected = false,
+                            onClick = onRestartVideo,
+                            label = { Text(stringResource(R.string.video_restart)) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Replay,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        )
+                        FilterChip(
+                            selected = state.loop,
+                            onClick = onToggleLoop,
+                            label = { Text(stringResource(R.string.video_loop)) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Repeat,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        )
+                        FilterChip(
+                            selected = abs(state.playbackSpeed - 1.0f) > 0.05f,
+                            onClick = onCycleSpeed,
+                            label = { Text("${state.playbackSpeed}×") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Speed,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        )
+                        FilterChip(
+                            selected = state.freezeFrame,
+                            onClick = onToggleFreeze,
+                            label = { Text(stringResource(R.string.video_freeze)) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.AcUnit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        )
+                    }
+
+                    // Video Seek timeline + ±5s buttons
+                    val durMs = state.videoDurationMs.coerceAtLeast(1000L)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        IconButton(
+                            onClick = { onSeekBy(-5_000L) },
+                            modifier = Modifier.size(34.dp)
+                        ) {
                             Icon(
-                                imageVector = if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                imageVector = Icons.Rounded.Replay5,
+                                contentDescription = stringResource(R.string.cd_seek_back_5s),
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                    )
-                    FilterChip(
-                        selected = false,
-                        onClick = onRestartVideo,
-                        label = { Text(stringResource(R.string.video_restart)) },
-                        leadingIcon = {
+                        Text(
+                            text = formatDurationMs(estimatedPosMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Slider(
+                            value = estimatedPosMs.toFloat().coerceIn(0f, durMs.toFloat()),
+                            onValueChange = { target ->
+                                estimatedPosMs = target.roundToLong()
+                                onSeekTo(estimatedPosMs)
+                            },
+                            valueRange = 0f..durMs.toFloat(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(32.dp)
+                        )
+                        Text(
+                            text = formatDurationMs(state.videoDurationMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        IconButton(
+                            onClick = { onSeekBy(5_000L) },
+                            modifier = Modifier.size(34.dp)
+                        ) {
                             Icon(
-                                imageVector = Icons.Rounded.Replay,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                imageVector = Icons.Rounded.Forward5,
+                                contentDescription = stringResource(R.string.cd_seek_forward_5s),
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                    )
-                    FilterChip(
-                        selected = state.loop,
-                        onClick = onToggleLoop,
-                        label = { Text(stringResource(R.string.video_loop)) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Repeat,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    )
-                    FilterChip(
-                        selected = abs(state.playbackSpeed - 1.0f) > 0.05f,
-                        onClick = onCycleSpeed,
-                        label = { Text("${state.playbackSpeed}×") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Speed,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    )
-                    FilterChip(
-                        selected = state.freezeFrame,
-                        onClick = onToggleFreeze,
-                        label = { Text(stringResource(R.string.video_freeze)) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.AcUnit,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    )
+                    }
                 }
             }
         }
@@ -318,12 +405,24 @@ fun LibraryTab(
     presets: Map<Int, FramingPreset>,
     activePresetSlot: Int?,
     hasActiveMedia: Boolean,
+    playlist: List<PlaylistItem>,
+    playlistActive: Boolean,
+    playlistLoop: Boolean,
+    playlistIndex: Int,
     onApplyPreset: (Int) -> Unit,
     onSavePreset: (Int) -> Unit,
     onClearPreset: (Int) -> Unit,
     onSelectMedia: (String) -> Unit,
     onDeleteMedia: (String) -> Unit,
-    onAddMedia: () -> Unit
+    onAddMedia: () -> Unit,
+    onAddToPlaylist: (String) -> Unit,
+    onRemoveFromPlaylist: (String) -> Unit,
+    onMovePlaylistItem: (Int, Int) -> Unit,
+    onClearPlaylist: () -> Unit,
+    onTogglePlaylistActive: () -> Unit,
+    onTogglePlaylistLoop: () -> Unit,
+    onPlaylistPrev: () -> Unit,
+    onPlaylistNext: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -445,6 +544,7 @@ fun LibraryTab(
                                         isSelected = item.filePath == activePath || item.thumbnailPath == activePath,
                                         onSelect = { onSelectMedia(item.id) },
                                         onDelete = { onDeleteMedia(item.id) },
+                                        onAddToPlaylist = { onAddToPlaylist(item.id) },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -458,8 +558,243 @@ fun LibraryTab(
             }
         }
 
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        // Playlist Section
+        PlaylistSection(
+            library = library,
+            playlist = playlist,
+            playlistActive = playlistActive,
+            playlistLoop = playlistLoop,
+            playlistIndex = playlistIndex,
+            onToggleActive = onTogglePlaylistActive,
+            onToggleLoop = onTogglePlaylistLoop,
+            onPrev = onPlaylistPrev,
+            onNext = onPlaylistNext,
+            onMove = onMovePlaylistItem,
+            onRemove = onRemoveFromPlaylist,
+            onClear = onClearPlaylist
+        )
+
         Spacer(Modifier.height(8.dp))
     }
+}
+
+@Composable
+private fun PlaylistSection(
+    library: List<MediaItem>,
+    playlist: List<PlaylistItem>,
+    playlistActive: Boolean,
+    playlistLoop: Boolean,
+    playlistIndex: Int,
+    onToggleActive: () -> Unit,
+    onToggleLoop: () -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onMove: (Int, Int) -> Unit,
+    onRemove: (String) -> Unit,
+    onClear: () -> Unit
+) {
+    val mediaById = remember(library) { library.associateBy { it.id } }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.section_playlist, playlist.size),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (playlist.isNotEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onPrev, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipPrevious,
+                            contentDescription = stringResource(R.string.cd_playlist_prev),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onToggleActive,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (playlistActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(
+                                if (playlistActive) R.string.playlist_stop else R.string.playlist_play
+                            ),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    IconButton(onClick = onNext, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = stringResource(R.string.cd_playlist_next),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (playlist.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.playlist_empty_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+        } else {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = playlistLoop,
+                    onClick = onToggleLoop,
+                    label = { Text(stringResource(R.string.video_loop)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Repeat,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = onClear,
+                    label = { Text(stringResource(R.string.playlist_clear)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    playlist.forEachIndexed { idx, entry ->
+                        val media = mediaById[entry.mediaItemId]
+                        val isCurrent = playlistActive && idx == playlistIndex
+                        if (idx > 0) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    if (isCurrent) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                )
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "${idx + 1}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isCurrent) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = media?.name ?: "—",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (media?.type == MediaType.VIDEO) {
+                                        "${stringResource(R.string.badge_mp4)} · ${formatDurationMs(media.durationMs)}"
+                                    } else {
+                                        stringResource(R.string.playlist_image_duration, entry.imageDurationSec)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = { onMove(idx, -1) },
+                                enabled = idx > 0,
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowUpward,
+                                    contentDescription = stringResource(R.string.cd_move_up),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { onMove(idx, 1) },
+                                enabled = idx < playlist.lastIndex,
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowDownward,
+                                    contentDescription = stringResource(R.string.cd_move_down),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { onRemove(entry.id) },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.cd_remove_playlist),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatDurationMs(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val min = totalSec / 60L
+    val sec = totalSec % 60L
+    return "%d:%02d".format(min, sec)
 }
 
 @Composable
@@ -562,6 +897,7 @@ private fun MediaGridTile(
     isSelected: Boolean,
     onSelect: () -> Unit,
     onDelete: () -> Unit,
+    onAddToPlaylist: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val thumbPath = item.thumbnailPath ?: item.filePath
@@ -626,9 +962,26 @@ private fun MediaGridTile(
         }
         Box(
             modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(6.dp)
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f))
+                .clickable { onAddToPlaylist() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                contentDescription = stringResource(R.string.cd_add_to_playlist),
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+        Box(
+            modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(6.dp)
-                .size(22.dp)
+                .size(24.dp)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.58f))
                 .clickable { onDelete() },
