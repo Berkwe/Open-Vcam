@@ -31,6 +31,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
+import io.github.openvcam.ipc.VirtualCameraContract
 import io.github.openvcam.R
 import io.github.openvcam.model.FramingState
 import io.github.openvcam.model.MediaType
@@ -82,6 +83,8 @@ class FloatingControlService : Service() {
     private var freezeBtn: TextView? = null
     private var playlistRow: LinearLayout? = null
     private var playlistToggleBtn: TextView? = null
+    private var hookBannerText: TextView? = null
+    private var hookReopenBtn: TextView? = null
     private val presetButtons = mutableMapOf<Int, TextView>()
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -287,6 +290,7 @@ class FloatingControlService : Service() {
         serviceScope.launch {
             FramingRepository.state.collect { st ->
                 updateUiFromState(st)
+                updateHookBanner()
             }
         }
         serviceScope.launch {
@@ -307,6 +311,21 @@ class FloatingControlService : Service() {
         serviceScope.launch {
             FramingRepository.playlistActive.collect {
                 updatePlaylistControls()
+            }
+        }
+        serviceScope.launch {
+            FramingRepository.activeHookPackage.collect {
+                updateHookBanner()
+            }
+        }
+        serviceScope.launch {
+            FramingRepository.activeHookResolution.collect {
+                updateHookBanner()
+            }
+        }
+        serviceScope.launch {
+            FramingRepository.xposedServiceConnected.collect {
+                updateHookBanner()
             }
         }
         return true
@@ -406,6 +425,49 @@ class FloatingControlService : Service() {
         statusRow.addView(toggle)
         statusRow.addView(status)
         panel.addView(statusRow)
+
+        // Smart Hook Status Banner (live target indicator or Reopen helper)
+        val banner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(5), dp(6), dp(5))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(palette.buttonBg)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(6)
+            }
+        }
+        val bannerTxt = TextView(this).apply {
+            text = getString(R.string.overlay_hook_reopen_hint)
+            setTextColor(palette.onSurfaceMuted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            maxLines = 2
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val reopenBtn = TextView(this).apply {
+            text = getString(R.string.overlay_action_reopen)
+            gravity = Gravity.CENTER
+            setTextColor(palette.onPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(palette.primary)
+            }
+            setOnClickListener { triggerReopenTarget() }
+        }
+        hookBannerText = bannerTxt
+        hookReopenBtn = reopenBtn
+        banner.addView(bannerTxt)
+        banner.addView(reopenBtn)
+        panel.addView(banner)
+        updateHookBanner()
 
         // 3x3 Framing Grid
         val grid = GridLayout(this).apply {
@@ -768,6 +830,61 @@ class FloatingControlService : Service() {
     private fun updateAlphaLabel() {
         val pct = (alphaLevels[alphaIndex] * 100f).roundToInt()
         alphaButton?.contentDescription = getString(R.string.overlay_opacity_cd, pct)
+    }
+
+    private fun updateHookBanner() {
+        val xposedOk = FramingRepository.xposedServiceConnected.value
+        val activePkg = FramingRepository.activeHookPackage.value
+        val res = FramingRepository.activeHookResolution.value
+
+        when {
+            !FramingRepository.state.value.enabled -> {
+                hookBannerText?.text = getString(R.string.status_paused)
+                hookBannerText?.setTextColor(palette.onSurfaceMuted)
+                hookReopenBtn?.visibility = View.GONE
+            }
+            activePkg != null -> {
+                val appLabel = activePkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+                hookBannerText?.apply {
+                    text = if (res != null) {
+                        getString(R.string.overlay_hook_live_res, appLabel, res)
+                    } else {
+                        getString(R.string.overlay_hook_live, appLabel)
+                    }
+                    setTextColor(palette.primary)
+                }
+                hookReopenBtn?.visibility = View.GONE
+            }
+            !xposedOk -> {
+                hookBannerText?.apply {
+                    text = getString(R.string.overlay_hook_lsposed_off)
+                    setTextColor(palette.onSurfaceMuted)
+                }
+                hookReopenBtn?.visibility = View.GONE
+            }
+            else -> {
+                hookBannerText?.apply {
+                    text = getString(R.string.overlay_hook_reopen_hint)
+                    setTextColor(palette.onSurfaceMuted)
+                }
+                hookReopenBtn?.visibility =
+                    if (FramingRepository.scopedPackages.value.size == 1) View.VISIBLE else View.GONE
+            }
+        }
+    }
+
+    private fun triggerReopenTarget() {
+        val targetPkg = FramingRepository.scopedPackages.value.singleOrNull() ?: return
+        runCatching {
+            val launch = packageManager.getLaunchIntentForPackage(targetPkg)
+            if (launch != null) {
+                // Make the provider visible only to the explicitly opened scoped app.
+                grantUriPermission(targetPkg, VirtualCameraContract.STATUS_VISIBILITY_URI,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(launch)
+            }
+        }
     }
 
     private fun updatePlaylistControls() {

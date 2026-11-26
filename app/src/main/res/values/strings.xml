@@ -134,6 +134,11 @@
     <string name="overlay_state_off">OFF</string>
     <string name="overlay_open_studio">Open Studio</string>
     <string name="overlay_opacity_cd">Opacity %1$d%%</string>
+    <string name="overlay_hook_live">● %1$s</string>
+    <string name="overlay_hook_live_res">● %1$s · %2$s</string>
+    <string name="overlay_hook_reopen_hint">Stream not confirmed</string>
+    <string name="overlay_hook_lsposed_off">LSPosed inactive</string>
+    <string name="overlay_action_reopen">Open</string>
 
     <!-- Onboarding Tour -->
     <string name="onboarding_skip">Skip</string>

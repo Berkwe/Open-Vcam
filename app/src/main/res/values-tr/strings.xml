@@ -134,6 +134,11 @@
     <string name="overlay_state_off">KAPALI</string>
     <string name="overlay_open_studio">Stüdyoyu Aç</string>
     <string name="overlay_opacity_cd">Saydamlık %%%1$d</string>
+    <string name="overlay_hook_live">● %1$s</string>
+    <string name="overlay_hook_live_res">● %1$s · %2$s</string>
+    <string name="overlay_hook_reopen_hint">Akış doğrulanmadı</string>
+    <string name="overlay_hook_lsposed_off">LSPosed etkin değil</string>
+    <string name="overlay_action_reopen">Aç</string>
 
     <!-- Onboarding Tour -->
     <string name="onboarding_skip">Atla</string>

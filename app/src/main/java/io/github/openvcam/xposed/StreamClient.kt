@@ -93,4 +93,16 @@ object StreamClient {
         val res = callProvider(VirtualCameraContract.METHOD_RENDER_JPEG, null, extras) ?: return null
         return res.getByteArray(VirtualCameraContract.RESULT_BYTES)
     }
+
+    fun sendHeartbeat(active: Boolean, width: Int = 0, height: Int = 0) {
+        runCatching {
+            val app = currentApplication() ?: return
+            val extras = Bundle().apply {
+                putBoolean(VirtualCameraContract.EXTRA_ACTIVE, active)
+                putInt(VirtualCameraContract.EXTRA_WIDTH, width)
+                putInt(VirtualCameraContract.EXTRA_HEIGHT, height)
+            }
+            callProvider(VirtualCameraContract.METHOD_HEARTBEAT, app.packageName, extras)
+        }
+    }
 }

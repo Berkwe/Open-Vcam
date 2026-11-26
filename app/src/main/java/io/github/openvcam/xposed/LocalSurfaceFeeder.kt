@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ImageFormat
 import android.media.ImageWriter
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import io.github.openvcam.engine.EglSurfaceRenderer
@@ -139,6 +140,7 @@ class LocalSurfaceFeeder(
         var lastHash = Long.MIN_VALUE
         var lastW = 0
         var lastH = 0
+        var lastHbMs = 0L
         try {
             while (running.get() && surface.isValid) {
                 val state = RemoteConfigBridge.currentState
@@ -161,8 +163,11 @@ class LocalSurfaceFeeder(
                         lastH = h
                         lastHash = key
                     }
-                    if (!renderer.render(cacheBitmap!!, key)) {
-                        break
+                    if (!renderer.render(cacheBitmap!!, key)) break
+                    val now = SystemClock.elapsedRealtime()
+                    if (src != null && now - lastHbMs >= HEARTBEAT_INTERVAL_MS) {
+                        lastHbMs = now
+                        StreamClient.sendHeartbeat(true, w, h)
                     }
                 } else {
                     val canvas = runCatching { surface.lockCanvas(null) }.getOrNull() ?: break
@@ -204,5 +209,6 @@ class LocalSurfaceFeeder(
     companion object {
         private const val TAG = "OpenVCam-Feeder"
         private const val FRAME_INTERVAL_MS = 33L
+        private const val HEARTBEAT_INTERVAL_MS = 2000L
     }
 }

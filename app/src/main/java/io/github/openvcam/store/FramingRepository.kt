@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import io.github.libxposed.service.XposedService
@@ -107,6 +108,22 @@ object FramingRepository {
 
     private val _playlistIndex = MutableStateFlow(0)
     val playlistIndex: StateFlow<Int> = _playlistIndex.asStateFlow()
+
+    private val _activeHookPackage = MutableStateFlow<String?>(null)
+    val activeHookPackage: StateFlow<String?> = _activeHookPackage.asStateFlow()
+
+    private val _activeHookResolution = MutableStateFlow<String?>(null)
+    val activeHookResolution: StateFlow<String?> = _activeHookResolution.asStateFlow()
+
+    @Volatile
+    private var lastHookHeartbeatMs: Long = 0L
+
+    private val hookStaleRunnable = Runnable {
+        if (SystemClock.elapsedRealtime() - lastHookHeartbeatMs >= 5000L) {
+            _activeHookPackage.value = null
+            _activeHookResolution.value = null
+        }
+    }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var playlistRunnable: Runnable? = null
@@ -761,6 +778,25 @@ object FramingRepository {
             return bmp
         }
         return loadBitmapInternal(path, current.imageVersion)
+    }
+
+    fun reportHookHeartbeat(packageName: String, active: Boolean, width: Int, height: Int) {
+        if (!active) {
+            if (_activeHookPackage.value == packageName) {
+                _activeHookPackage.value = null
+                _activeHookResolution.value = null
+            }
+            return
+        }
+        val prev = _activeHookPackage.value
+        lastHookHeartbeatMs = SystemClock.elapsedRealtime()
+        _activeHookPackage.value = packageName
+        _activeHookResolution.value = if (width > 0 && height > 0) "${width}×${height}" else null
+        if (prev != packageName) {
+            DiagnosticExporter.record(TAG, "Hook live stream connected: $packageName (${width}x${height})")
+        }
+        mainHandler.removeCallbacks(hookStaleRunnable)
+        mainHandler.postDelayed(hookStaleRunnable, 5500L)
     }
 
     private fun syncAllToRemote(service: XposedService, state: FramingState) {

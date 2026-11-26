@@ -103,6 +103,16 @@ class VirtualCameraProvider : ContentProvider() {
                 }
             }
 
+            VirtualCameraContract.METHOD_HEARTBEAT -> {
+                val caller = callingPackage ?: return Bundle.EMPTY
+                if (caller !in FramingRepository.scopedPackages.value) return Bundle.EMPTY
+                val active = extras?.getBoolean(VirtualCameraContract.EXTRA_ACTIVE) ?: false
+                val w = extras?.getInt(VirtualCameraContract.EXTRA_WIDTH, 0) ?: 0
+                val h = extras?.getInt(VirtualCameraContract.EXTRA_HEIGHT, 0) ?: 0
+                FramingRepository.reportHookHeartbeat(caller, active, w, h)
+                Bundle.EMPTY
+            }
+
             else -> Bundle().apply {
                 putString(VirtualCameraContract.RESULT_ERROR, "UNKNOWN_METHOD")
             }
