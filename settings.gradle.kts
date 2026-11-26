@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "open-vcam"
+rootProject.name = "Open-Vcam"
 include(":app")

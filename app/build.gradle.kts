@@ -16,14 +16,20 @@ android {
         versionName = "1.0.0"
     }
 
+    val releaseKey = providers.environmentVariable("OPENVCAM_RELEASE_KEYSTORE").orNull
+    if (releaseKey != null) {
+        signingConfigs.create("distribution") {
+            storeFile = file(releaseKey)
+            storePassword = providers.environmentVariable("OPENVCAM_RELEASE_PASSWORD").get()
+            keyAlias = "openvcam"
+            keyPassword = storePassword
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("distribution")
         }
     }
 
