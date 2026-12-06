@@ -28,11 +28,9 @@ Open-Vcam, Android için açık kaynaklı bir sanal kamera ve modern bir LSPosed
 4. Hedef uygulamayı tamamen kapatın (**Zorla durdur**) ve yeniden açmadan önce OpenVCam → **Stüdyo** → **Medya değiştir** yoluyla bir görsel veya MP4 seçin. OpenVCam’in ana anahtarının açık olduğundan emin olun.
 5. Kadrajı ayarlayın ve hedef uygulamanın kamerasını açın. İsterseniz **Yüzen kumanda** seçeneğini açın. Sorun varsa kapsamı, modül durumunu ve kamera filtresini kontrol edin; hedef uygulamayı tekrar zorla durdurup açın.
 
-## PC Canlı Akış (USB, geliştirme sürümü)
+## PC Canlı Akış
 
-Stüdyo’daki **PC Canlı Akış** seçeneği, PC’den `adb reverse` üzerinden H.264 görüntü alır. Gönderici, Linux V4L2 aygıtı (`/dev/video20` dahil), X11 ekranı veya FFmpeg girdisi kullanabilir. KDE/GNOME Wayland’de seçtiğiniz pencereyi ya da ekranı OBS’nin PipeWire kaynağıyla yakalayıp OBS sanal kamerasını göndericiye verebilirsiniz. Köprü ses taşımaz.
-
-Telefonu USB ile bağlayıp ADB iznini onaylayın, PC göndericisini başlatın ve Stüdyo’da **PC Canlı Akış** seçin. Bağlandığını gördükten sonra kapsamdaki Camera2/CameraX uygulamasını yeniden açın. Hedef uygulama yine fiziksel kamera oturumu açar. Aynı telefonun ön ve arka lenslerini kullanan hibrit mod deneyseldir. Test edilen Nothing A063’te scrcpy arka kamerayı tutarken yerleşik kamera uygulaması aynı kamerayı açamadı. Aynı telefonla döngü için zıt lensleri kullanın: Nothing A063 üzerinde scrcpy 720p/30 FPS ayarındayken ön ve arka lensler birlikte açıldı. **Ayarlar → Deneysel özellikler → Hibrit kamera (ön + arka)** altında hedef uygulamanın açtığı lensi seçin. Bu filtre hedef uygulamanın veya scrcpy’nin fiziksel lensini değiştirmez.
+[PC Canlı Akış kılavuzu](docs/PC_LIVE_STREAM_TR.md)
 
 ## İndirme ve SHA-256 doğrulaması
 

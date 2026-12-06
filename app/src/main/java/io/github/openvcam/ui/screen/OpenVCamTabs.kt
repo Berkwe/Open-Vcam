@@ -1,5 +1,9 @@
 package io.github.openvcam.ui.screen
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
@@ -91,6 +95,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -177,6 +182,7 @@ fun StudioTab(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = usbLive, onClick = onToggleUsb,
                 label = { Text(stringResource(R.string.usb_live_title)) })
+            PcLiveHelp()
             if (usbLive) UsbStatus()
         }
         FramingPreviewCanvas(
@@ -432,6 +438,44 @@ fun StudioTab(
         }
 
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun PcLiveHelp() {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val guideFile = stringResource(R.string.usb_help_guide_file)
+    val browserError = stringResource(R.string.usb_help_browser_error)
+
+    IconButton(onClick = { open = true }) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+            contentDescription = stringResource(R.string.usb_help_label),
+            modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(stringResource(R.string.usb_live_title)) },
+            text = { Text(stringResource(R.string.usb_help_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val uri = Uri.parse("https://github.com/Berkwe/Open-Vcam/blob/main/docs/$guideFile")
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        open = false
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(context, browserError, Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text(stringResource(R.string.usb_help_guide)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { open = false }) { Text(stringResource(R.string.usb_lens_done)) }
+            }
+        )
     }
 }
 
