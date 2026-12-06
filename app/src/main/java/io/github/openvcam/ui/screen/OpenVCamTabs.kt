@@ -75,6 +75,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -92,6 +93,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.openvcam.R
+import io.github.openvcam.engine.UsbLiveSource
 import io.github.openvcam.model.AspectRatioPreset
 import io.github.openvcam.model.CameraLensFilter
 import io.github.openvcam.model.FramingParameter
@@ -121,6 +123,8 @@ fun StudioTab(
     state: FramingState,
     activeBitmap: Bitmap?,
     videoPath: String?,
+    usbLive: Boolean,
+    onToggleUsb: () -> Unit,
     videoAudible: Boolean,
     onToggleVideoAudio: () -> Unit,
     framingLocks: Set<FramingParameter>,
@@ -166,9 +170,15 @@ fun StudioTab(
             }
         }
 
-        // Main interactive preview canvas
+        val liveFrames = if (usbLive) UsbLiveSource.preview.collectAsState() else null
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = usbLive, onClick = onToggleUsb,
+                label = { Text(stringResource(R.string.usb_live_title)) })
+            if (usbLive) UsbStatus()
+        }
         FramingPreviewCanvas(
-            bitmap = activeBitmap,
+            bitmap = if (usbLive) null else activeBitmap,
+            liveFrames = liveFrames,
             videoPath = videoPath,
             videoAudible = videoAudible,
             state = state,
@@ -206,7 +216,7 @@ fun StudioTab(
 
             FilledTonalIconButton(
                 onClick = onRotate,
-                enabled = activeBitmap != null || videoPath != null && FramingParameter.ROTATION !in framingLocks,
+                enabled = (usbLive || activeBitmap != null || videoPath != null) && FramingParameter.ROTATION !in framingLocks,
                 modifier = Modifier.size(44.dp)
             ) {
                 Icon(
@@ -218,7 +228,7 @@ fun StudioTab(
             FilledTonalIconToggleButton(
                 checked = state.mirror,
                 onCheckedChange = { onToggleMirror() },
-                enabled = activeBitmap != null || videoPath != null,
+                enabled = usbLive || activeBitmap != null || videoPath != null,
                 modifier = Modifier.size(44.dp)
             ) {
                 Icon(
@@ -229,7 +239,7 @@ fun StudioTab(
 
             FilledTonalIconButton(
                 onClick = onReset,
-                enabled = activeBitmap != null || videoPath != null,
+                enabled = usbLive || activeBitmap != null || videoPath != null,
                 modifier = Modifier.size(44.dp)
             ) {
                 Icon(
@@ -240,7 +250,7 @@ fun StudioTab(
         }
 
         // Video playback & seek controls (only when active media is MP4)
-        if (state.mediaType == MediaType.VIDEO) {
+        if (!usbLive && state.mediaType == MediaType.VIDEO) {
             var estimatedPosMs by remember(state.imageVersion, state.seekToken, state.restartToken) {
                 mutableLongStateOf(FramingRepository.estimatedVideoPositionMs())
             }
@@ -407,7 +417,7 @@ fun StudioTab(
         ) {
             FramingSliders(
                 state = state,
-                enabled = activeBitmap != null || videoPath != null,
+                enabled = usbLive || activeBitmap != null || videoPath != null,
                 locks = framingLocks,
                 onToggleLock = onToggleFramingLock,
                 onZoomChange = onZoomChange,
@@ -420,6 +430,14 @@ fun StudioTab(
 
         Spacer(Modifier.height(8.dp))
     }
+}
+
+@Composable
+private fun UsbStatus() {
+    val frame = UsbLiveSource.preview.collectAsState()
+    val connected by remember(frame) { androidx.compose.runtime.derivedStateOf { frame.value != null } }
+    Text(stringResource(if (connected) R.string.usb_live_connected else R.string.usb_live_waiting),
+        style = MaterialTheme.typography.labelMedium)
 }
 
 @Composable

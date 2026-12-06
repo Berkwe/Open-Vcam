@@ -36,11 +36,14 @@ object Camera2Hook {
     private class DeviceSession(
         val dummyTexture: SurfaceTexture,
         val dummySurface: Surface,
-        val feeders: MutableList<LocalSurfaceFeeder> = mutableListOf()
+        val feeders: MutableList<LocalSurfaceFeeder> = mutableListOf(),
+        val hostStreams: MutableList<String> = mutableListOf()
     ) {
         fun release() {
             feeders.forEach { it.stop() }
             feeders.clear()
+            hostStreams.forEach(StreamClient::detach)
+            hostStreams.clear()
             runCatching { dummySurface.release() }
             runCatching { dummyTexture.release() }
         }
@@ -134,6 +137,16 @@ object Camera2Hook {
 
                     for (surface in targetSurfaces) {
                         val meta = surfaceMetaMap[System.identityHashCode(surface)]
+                        if (RemoteConfigBridge.isUsbLive()) {
+                            val id = StreamClient.attach(surface, meta?.width ?: 0, meta?.height ?: 0,
+                                meta?.format ?: ImageFormat.PRIVATE)
+                            if (id == null) {
+                                session.release()
+                                return@intercept chain.proceed()
+                            }
+                            session.hostStreams.add(id)
+                            continue
+                        }
                         val feeder = LocalSurfaceFeeder(
                             surface = surface,
                             requestedWidth = meta?.width ?: 0,
@@ -146,7 +159,7 @@ object Camera2Hook {
 
                     deviceSessions[deviceKey] = session
                     origArgs[listArgIndex] = listOf(OutputConfiguration(dummySurface))
-                    Log.i(TAG, "Redirected ${session.feeders.size} Camera2 surface(s) to OpenVCam")
+                    Log.i(TAG, "Redirected ${session.feeders.size + session.hostStreams.size} Camera2 surface(s) to OpenVCam")
                     chain.proceed(origArgs)
                 }
         }

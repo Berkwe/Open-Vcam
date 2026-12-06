@@ -1,6 +1,8 @@
 package io.github.openvcam.store
 
 import android.content.Context
+import android.content.Intent
+import io.github.openvcam.ipc.VirtualCameraContract
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -12,6 +14,7 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
+import io.github.openvcam.engine.UsbLiveSource
 import androidx.exifinterface.media.ExifInterface
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
@@ -247,6 +250,7 @@ object FramingRepository {
                     xposedService = service
                     _xposedActive.value = true
                     _scopedPackages.value = runCatching { service.scope.sorted() }.getOrDefault(emptyList())
+                    updateUsbVisibility()
                     scheduleFramingPublish()
                 }
 
@@ -255,6 +259,8 @@ object FramingRepository {
                     DiagnosticExporter.record(TAG, "XposedService died")
                     xposedService = null
                     _xposedActive.value = false
+                    _scopedPackages.value = emptyList()
+                    updateUsbVisibility()
                 }
             })
         }.onFailure {
@@ -694,7 +700,30 @@ object FramingRepository {
         playlistRunnable = null
     }
 
-    fun getActiveBitmap(context: Context): Bitmap? {
+    const val KEY_USB_LIVE = "usb_live"
+    private val _usbLive = MutableStateFlow(false)
+    val usbLive = _usbLive.asStateFlow()
+
+    fun setUsbLive(enabled: Boolean) {
+        _usbLive.value = enabled
+        updateUsbVisibility()
+        UsbLiveSource.setRunning(enabled)
+        scheduleFramingPublish()
+    }
+
+    private fun updateUsbVisibility() {
+        val context = appContext ?: return
+        val uri = VirtualCameraContract.STATUS_VISIBILITY_URI
+        val flag = Intent.FLAG_GRANT_READ_URI_PERMISSION
+        context.revokeUriPermission(uri, flag)
+        if (!_usbLive.value) return
+        for (target in _scopedPackages.value) {
+            runCatching { context.grantUriPermission(target, uri, flag) }
+                .onFailure { Log.w(TAG, "Could not make USB stream visible to $target", it) }
+        }
+    }
+
+    fun getLocalMediaBitmap(context: Context): Bitmap? {
         ensureInitialized(context)
         val current = _state.value
         val source = current.imagePath ?: return null
@@ -709,7 +738,7 @@ object FramingRepository {
     }
 
     fun getActivePreviewBitmap(context: Context): Bitmap? {
-        val source = getActiveBitmap(context) ?: return null
+        val source = getLocalMediaBitmap(context) ?: return null
         val largest = maxOf(source.width, source.height)
         if (largest <= 1200) return source
         val scale = 1200f / largest
@@ -781,6 +810,7 @@ object FramingRepository {
         runCatching {
             val remotePrefs: SharedPreferences = service.getRemotePreferences(REMOTE_PREFS_GROUP)
             remotePrefs.edit()
+                .putBoolean(KEY_USB_LIVE, _usbLive.value)
                 .putBoolean(KEY_ENABLED, state.enabled)
                 .putLong(KEY_IMAGE_VERSION, state.imageVersion)
                 .putString(KEY_ASPECT, state.aspectRatio.name)

@@ -160,4 +160,7 @@
     <string name="framing_unlock">Unlock %1$s</string>
     <string name="video_preview_audio">Preview sound</string>
     <string name="media_import_error">Could not import this media file.</string>
+    <string name="usb_live_title">PC Live Stream</string>
+    <string name="usb_live_connected">USB stream connected</string>
+    <string name="usb_live_waiting">Waiting for PC over USB</string>
 </resources>

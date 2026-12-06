@@ -160,4 +160,7 @@
     <string name="framing_unlock">%1$s kilidini aç</string>
     <string name="video_preview_audio">Önizleme sesi</string>
     <string name="media_import_error">Bu medya dosyası içe aktarılamadı.</string>
+    <string name="usb_live_title">PC Canlı Akış</string>
+    <string name="usb_live_connected">USB akışı bağlı</string>
+    <string name="usb_live_waiting">USB üzerinden PC bekleniyor</string>
 </resources>
