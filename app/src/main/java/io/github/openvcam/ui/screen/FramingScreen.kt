@@ -86,6 +86,7 @@ fun FramingScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val state by FramingRepository.state.collectAsState()
+    val usbTargetLens by FramingRepository.usbTargetLens.collectAsState()
     val usbLive by FramingRepository.usbLive.collectAsState()
     val framingLocks by FramingRepository.framingLocks.collectAsState()
     val library by FramingRepository.library.collectAsState()
@@ -366,6 +367,8 @@ fun FramingScreen(
 
                 AppTab.SETTINGS -> SettingsTab(
                     state = state,
+                    usbTargetLens = usbTargetLens,
+                    onUsbTargetLens = FramingRepository::setUsbTargetLens,
                     canDrawOverlays = canDrawOverlays,
                     overlayRunning = overlayRunning,
                     xposedConnected = xposedConnected,

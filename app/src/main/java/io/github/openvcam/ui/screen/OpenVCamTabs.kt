@@ -1043,6 +1043,8 @@ private fun MediaGridTile(
 @Composable
 fun SettingsTab(
     state: FramingState,
+    usbTargetLens: CameraLensFilter,
+    onUsbTargetLens: (CameraLensFilter) -> Unit,
     canDrawOverlays: Boolean,
     overlayRunning: Boolean,
     xposedConnected: Boolean,
@@ -1116,6 +1118,29 @@ fun SettingsTab(
                         }
                     }
                 )
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.usb_lens_title), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.usb_lens_help), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                val lenses = CameraLensFilter.entries
+                lenses.forEachIndexed { index, lens ->
+                    SegmentedButton(
+                        selected = lens == usbTargetLens,
+                        onClick = { onUsbTargetLens(lens) },
+                        shape = SegmentedButtonDefaults.itemShape(index = index, count = lenses.size),
+                        label = { Text(stringResource(when (lens) {
+                            CameraLensFilter.ALL -> R.string.lens_all
+                            CameraLensFilter.BACK -> R.string.lens_back
+                            CameraLensFilter.FRONT -> R.string.lens_front
+                        })) }
+                    )
+                }
             }
         }
 

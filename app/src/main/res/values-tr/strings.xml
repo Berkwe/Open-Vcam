@@ -163,4 +163,6 @@
     <string name="usb_live_title">PC Canlı Akış</string>
     <string name="usb_live_connected">USB akışı bağlı</string>
     <string name="usb_live_waiting">USB üzerinden PC bekleniyor</string>
+    <string name="usb_lens_title">USB kamera döngüsü • hedef lens</string>
+    <string name="usb_lens_help">Yalnızca PC Canlı Akış için. Hedef kamera uygulamasında scrcpy’nin kullandığı lensin tersini aç: scrcpy ön → burada Arka; scrcpy arka → burada Ön. Bu filtre lensi değiştirmez ve scrcpy’yi ayarlamaz. Cihaz iki lensi aynı anda desteklemelidir.</string>
 </resources>
