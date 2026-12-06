@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.view.Surface
 import io.github.openvcam.engine.FrameStreamHost
 import io.github.openvcam.engine.YuvJpegConverter
+import io.github.openvcam.engine.UsbLiveSource
 import io.github.openvcam.store.FramingRepository
 
 /**
@@ -29,12 +30,16 @@ class VirtualCameraProvider : ContentProvider() {
         }
         FramingRepository.ensureInitialized(ctx)
 
+        val usbLive = FramingRepository.usbLive.value
+        val scopedCaller = callingPackage?.takeIf { it in FramingRepository.scopedPackages.value }
+        // Never expose PC video via the existing exported provider to unscoped apps.
+        if (usbLive && scopedCaller == null) return Bundle.EMPTY
         return when (method) {
             VirtualCameraContract.METHOD_STATUS -> {
                 val st = FramingRepository.state.value
                 Bundle().apply {
                     putBoolean(VirtualCameraContract.RESULT_ENABLED, st.enabled)
-                    putBoolean(VirtualCameraContract.RESULT_HAS_IMAGE, st.imagePath != null)
+                    putBoolean(VirtualCameraContract.RESULT_HAS_IMAGE, if (usbLive) UsbLiveSource.currentFrame() != null else st.imagePath != null)
                 }
             }
 
@@ -60,7 +65,8 @@ class VirtualCameraProvider : ContentProvider() {
                     width = width,
                     height = height,
                     format = format,
-                    deathToken = death
+                    deathToken = death,
+                    usbOnly = usbLive
                 )
                 Bundle().apply {
                     putString(VirtualCameraContract.RESULT_STREAM_ID, streamId)
@@ -77,7 +83,7 @@ class VirtualCameraProvider : ContentProvider() {
             VirtualCameraContract.METHOD_RENDER_NV21 -> {
                 val w = extras?.getInt(VirtualCameraContract.EXTRA_WIDTH, 640) ?: 640
                 val h = extras?.getInt(VirtualCameraContract.EXTRA_HEIGHT, 480) ?: 480
-                val bmp = FrameStreamHost.renderFramedBitmap(ctx, w, h)
+                val bmp = FrameStreamHost.renderFramedBitmap(ctx, w, h, usbLive)
                     ?: return Bundle().apply {
                         putString(VirtualCameraContract.RESULT_ERROR, "NO_IMAGE")
                     }
@@ -92,7 +98,7 @@ class VirtualCameraProvider : ContentProvider() {
                 val w = extras?.getInt(VirtualCameraContract.EXTRA_WIDTH, 1280) ?: 1280
                 val h = extras?.getInt(VirtualCameraContract.EXTRA_HEIGHT, 720) ?: 720
                 val q = extras?.getInt(VirtualCameraContract.EXTRA_QUALITY, 92) ?: 92
-                val bmp = FrameStreamHost.renderFramedBitmap(ctx, w, h)
+                val bmp = FrameStreamHost.renderFramedBitmap(ctx, w, h, usbLive)
                     ?: return Bundle().apply {
                         putString(VirtualCameraContract.RESULT_ERROR, "NO_IMAGE")
                     }

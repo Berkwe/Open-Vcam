@@ -28,6 +28,12 @@ Open-Vcam is an open-source Android virtual camera and a modern LSPosed / Vector
 4. Force-stop the target app. Before reopening it, choose an image or MP4 in OpenVCam → **Studio** → **Change media** and confirm the main toggle is on.
 5. Adjust framing and open the target app’s camera. Enable the **Floating controller** if wanted. If nothing changes, check module scope, activation, and the lens filter, then force-stop and reopen the target app.
 
+## PC Live Stream (USB, development build)
+
+The Studio **PC Live Stream** switch receives H.264 from a PC via `adb reverse`. A sender can use a Linux V4L2 device (including `/dev/video20`), X11 capture, or an FFmpeg input. With KDE/GNOME Wayland, capture the chosen window/display in OBS using PipeWire and use its virtual camera as the sender input. The bridge transfers video only.
+
+Connect the phone via USB, authorize ADB, start the sender, then select **PC Live Stream** in Studio. After Studio reports a connection, reopen the scoped Camera2/CameraX app. The camera output is experimental: the current integration still opens a physical camera session in the target app. On the tested Nothing A063, the stock camera cannot open the same rear camera while scrcpy owns it. Use a PC-side source if simultaneous access to that rear camera is required.
+
 ## Download and SHA-256 verification
 
 [Latest release](https://github.com/Berkwe/Open-Vcam/releases/latest) · [Release build logs](https://github.com/Berkwe/Open-Vcam/actions/workflows/release.yml)

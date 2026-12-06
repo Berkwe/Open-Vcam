@@ -41,7 +41,8 @@ object FrameStreamHost {
         width: Int,
         height: Int,
         format: Int,
-        deathToken: IBinder?
+        deathToken: IBinder?,
+        usbOnly: Boolean = false
     ): String {
         FramingRepository.ensureInitialized(context)
         val id = UUID.randomUUID().toString()
@@ -53,7 +54,8 @@ object FrameStreamHost {
             requestedWidth = width,
             requestedHeight = height,
             format = format,
-            deathToken = deathToken
+            deathToken = deathToken,
+            usbOnly = usbOnly
         )
         streams[id] = session
         _activeCount.value = streams.size
@@ -71,8 +73,8 @@ object FrameStreamHost {
         }
     }
 
-    fun renderFramedBitmap(context: Context, width: Int, height: Int): Bitmap? {
-        val src = FramingRepository.getActiveBitmap(context) ?: return null
+    fun renderFramedBitmap(context: Context, width: Int, height: Int, usbOnly: Boolean): Bitmap? {
+        val src = (if (usbOnly) UsbLiveSource.currentFrame() else FramingRepository.getLocalMediaBitmap(context)) ?: return null
         val state = FramingRepository.state.value
         val w = width.coerceIn(64, 4096)
         val h = height.coerceIn(64, 4096)
@@ -89,7 +91,8 @@ object FrameStreamHost {
         val requestedWidth: Int,
         val requestedHeight: Int,
         val format: Int,
-        val deathToken: IBinder?
+        val deathToken: IBinder?,
+        val usbOnly: Boolean
     ) {
         private val running = AtomicBoolean(false)
         private var worker: Thread? = null
@@ -143,14 +146,19 @@ object FrameStreamHost {
             try {
                 while (running.get() && surface.isValid) {
                     val state = FramingRepository.state.value
-                    val src = if (state.enabled) FramingRepository.getActiveBitmap(appContext) else null
+                    val src = when {
+                        !state.enabled || usbOnly != FramingRepository.usbLive.value -> null
+                        usbOnly && callerPackage in FramingRepository.scopedPackages.value -> UsbLiveSource.currentFrame()
+                        usbOnly -> null
+                        else -> FramingRepository.getLocalMediaBitmap(appContext)
+                    }
                     if (src != null) {
                         val image = runCatching { writer.dequeueInputImage() }.getOrNull()
                         if (image != null) {
                             try {
                                 val w = image.width
                                 val h = image.height
-                                val key = stateKey(state, w, h)
+                                val key = stateKey(state, w, h, src)
                                 if (cacheBitmap == null || lastW != w || lastH != h) {
                                     cacheBitmap?.recycle()
                                     cacheBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -189,7 +197,12 @@ object FrameStreamHost {
             try {
                 while (running.get() && surface.isValid) {
                     val state = FramingRepository.state.value
-                    val src = if (state.enabled) FramingRepository.getActiveBitmap(appContext) else null
+                    val src = when {
+                        !state.enabled || usbOnly != FramingRepository.usbLive.value -> null
+                        usbOnly && callerPackage in FramingRepository.scopedPackages.value -> UsbLiveSource.currentFrame()
+                        usbOnly -> null
+                        else -> FramingRepository.getLocalMediaBitmap(appContext)
+                    }
                     if (src != null) {
                         val image = runCatching { writer.dequeueInputImage() }.getOrNull()
                         if (image != null) {
@@ -229,16 +242,23 @@ object FrameStreamHost {
             var lastHash = Long.MIN_VALUE
             var lastW = 0
             var lastH = 0
+            var lastHeartbeat = 0L
+            var showingFrame = false
             try {
                 while (running.get() && surface.isValid) {
                     val state = FramingRepository.state.value
-                    val src = if (state.enabled) FramingRepository.getActiveBitmap(appContext) else null
-                    if (src != null) {
+                    val src = when {
+                        !state.enabled || usbOnly != FramingRepository.usbLive.value -> null
+                        usbOnly && callerPackage in FramingRepository.scopedPackages.value -> UsbLiveSource.currentFrame()
+                        usbOnly -> null
+                        else -> FramingRepository.getLocalMediaBitmap(appContext)
+                    }
+                    if (src != null || showingFrame) {
                         if (useEgl) {
                             val (sw, sh) = renderer.querySurfaceSize()
                             val w = if (sw > 0) sw else requestedWidth.coerceAtLeast(640)
                             val h = if (sh > 0) sh else requestedHeight.coerceAtLeast(480)
-                            val key = stateKey(state, w, h)
+                            val key = stateKey(state, w, h, src)
                             if (cacheBitmap == null || lastW != w || lastH != h) {
                                 cacheBitmap?.recycle()
                                 cacheBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -246,7 +266,8 @@ object FrameStreamHost {
                                 lastHash = Long.MIN_VALUE
                             }
                             if (lastW != w || lastH != h || lastHash != key) {
-                                state.drawToCanvas(cacheCanvas!!, src, w, h)
+                                if (src == null) cacheCanvas!!.drawColor(android.graphics.Color.BLACK)
+                                else state.drawToCanvas(cacheCanvas!!, src, w, h)
                                 lastW = w
                                 lastH = h
                                 lastHash = key
@@ -257,12 +278,19 @@ object FrameStreamHost {
                         } else {
                             val canvas = runCatching { surface.lockCanvas(null) }.getOrNull() ?: break
                             try {
-                                state.drawToCanvas(canvas, src, canvas.width, canvas.height)
+                                if (src == null) canvas.drawColor(android.graphics.Color.BLACK)
+                                else state.drawToCanvas(canvas, src, canvas.width, canvas.height)
                             } finally {
                                 runCatching { surface.unlockCanvasAndPost(canvas) }
                             }
                         }
                     }
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (usbOnly && (showingFrame != (src != null) || src != null && now - lastHeartbeat >= 2000)) {
+                        FramingRepository.reportHookHeartbeat(callerPackage, src != null, lastW, lastH)
+                        lastHeartbeat = now
+                    }
+                    showingFrame = src != null
                     Thread.sleep(FRAME_INTERVAL_MS)
                 }
             } catch (_: InterruptedException) {
@@ -273,8 +301,9 @@ object FrameStreamHost {
             }
         }
 
-        private fun stateKey(s: FramingState, w: Int, h: Int): Long {
+        private fun stateKey(s: FramingState, w: Int, h: Int, src: Bitmap?): Long {
             var res = s.imageVersion
+            res = 31 * res + System.identityHashCode(src)
             res = 31 * res + s.aspectRatio.ordinal
             res = 31 * res + s.zoom.toBits()
             res = 31 * res + s.horizontal.toBits()

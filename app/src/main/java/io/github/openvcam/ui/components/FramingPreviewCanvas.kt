@@ -61,6 +61,7 @@ import kotlin.math.roundToInt
 @Composable
 fun FramingPreviewCanvas(
     bitmap: Bitmap?,
+    liveFrames: androidx.compose.runtime.State<Bitmap?>? = null,
     videoPath: String?,
     videoAudible: Boolean,
     rotationLocked: Boolean,
@@ -105,7 +106,7 @@ fun FramingPreviewCanvas(
             .border(1.dp, borderColor, shape)
             .onSizeChanged { boxSize = it }
             .then(
-                if (bitmap == null && videoPath == null) {
+                if (bitmap == null && videoPath == null && liveFrames == null) {
                     Modifier.clickable { onPickImage() }
                 } else {
                     Modifier.pointerInput(rotationLocked) {
@@ -129,7 +130,7 @@ fun FramingPreviewCanvas(
             ),
         contentAlignment = Alignment.Center
     ) {
-        if ((bitmap == null || bitmap.isRecycled) && videoPath == null) {
+        if ((bitmap == null || bitmap.isRecycled) && videoPath == null && liveFrames == null) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
@@ -163,10 +164,11 @@ fun FramingPreviewCanvas(
                 )
             }
         } else {
-            if (bitmap != null && !bitmap.isRecycled) {
+            if (liveFrames != null || (bitmap != null && !bitmap.isRecycled)) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     drawIntoCanvas { canvas ->
-                        state.drawToCanvas(canvas.nativeCanvas, bitmap, size.width.toInt(), size.height.toInt())
+                        val src = liveFrames?.value ?: bitmap
+                        if (src != null) state.drawToCanvas(canvas.nativeCanvas, src, size.width.toInt(), size.height.toInt())
                     }
                 }
             }
@@ -176,8 +178,8 @@ fun FramingPreviewCanvas(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 if (size.width > 0 && size.height > 0) {
                     val (effW, effH) = state.effectiveSourceBounds(
-                        bitmap?.width?.toFloat() ?: size.width,
-                        bitmap?.height?.toFloat() ?: size.height
+                        (liveFrames?.value ?: bitmap)?.width?.toFloat() ?: size.width,
+                        (liveFrames?.value ?: bitmap)?.height?.toFloat() ?: size.height
                     )
                     val vp = state.computeViewportRect(size.width, size.height, effW, effH)
 
@@ -216,7 +218,7 @@ fun FramingPreviewCanvas(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (state.mediaType == MediaType.VIDEO) {
+                    if (videoPath != null) {
                         Text(
                             text = stringResource(R.string.badge_mp4),
                             style = MaterialTheme.typography.labelSmall,

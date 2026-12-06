@@ -59,6 +59,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.openvcam.R
+import io.github.openvcam.engine.UsbLiveSource
 import io.github.openvcam.diagnostics.DiagnosticExporter
 import io.github.openvcam.model.FramingParameter
 import io.github.openvcam.model.FramingState
@@ -85,6 +86,7 @@ fun FramingScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val state by FramingRepository.state.collectAsState()
+    val usbLive by FramingRepository.usbLive.collectAsState()
     val framingLocks by FramingRepository.framingLocks.collectAsState()
     val library by FramingRepository.library.collectAsState()
     val presets by FramingRepository.presets.collectAsState()
@@ -122,8 +124,9 @@ fun FramingScreen(
     val videoPath = remember(state.imagePath, state.mediaType, library) {
         FramingRepository.localVideoPath(state)
     }
-    val activeBitmap by produceState<android.graphics.Bitmap?>(null, state.imagePath, state.imageVersion) {
+    val activeBitmap by produceState<android.graphics.Bitmap?>(null, state.imagePath, state.imageVersion, usbLive) {
         value = null
+        if (usbLive) return@produceState
         value = withContext(Dispatchers.IO) { FramingRepository.getActivePreviewBitmap(context) }
     }
 
@@ -134,7 +137,9 @@ fun FramingScreen(
             scope.launch {
                 importing = true
                 try {
-                    if (!FramingRepository.importMedia(context, uri)) {
+                    if (FramingRepository.importMedia(context, uri)) {
+                        FramingRepository.setUsbLive(false)
+                    } else {
                         android.widget.Toast.makeText(context, importError, android.widget.Toast.LENGTH_LONG).show()
                     }
                 } finally { importing = false }
@@ -257,7 +262,9 @@ fun FramingScreen(
                 AppTab.STUDIO -> StudioTab(
                     state = state,
                     activeBitmap = activeBitmap,
-                    videoPath = videoPath,
+                    videoPath = videoPath.takeUnless { usbLive },
+                    usbLive = usbLive,
+                    onToggleUsb = { FramingRepository.setUsbLive(!usbLive) },
                     videoAudible = videoAudible,
                     onToggleVideoAudio = { videoAudible = !videoAudible },
                     framingLocks = framingLocks,
@@ -267,7 +274,7 @@ fun FramingScreen(
                         FramingRepository.update { it.copy(aspectRatio = preset) }
                     },
                     onTransform = { dx, dy, zoomFactor, newRotation, viewSize ->
-                        val bmp = activeBitmap ?: return@StudioTab
+                        val bmp = (if (usbLive) UsbLiveSource.currentFrame() else activeBitmap) ?: return@StudioTab
                         FramingRepository.update { current ->
                             val nextZoom = if (FramingParameter.ZOOM in framingLocks) current.zoom
                                 else FramingState.normalizeScale(current.zoom * zoomFactor)
@@ -342,7 +349,9 @@ fun FramingScreen(
                     onApplyPreset = { slot -> FramingRepository.applyPreset(context, slot) },
                     onSavePreset = { slot -> FramingRepository.savePreset(slot) },
                     onClearPreset = { slot -> FramingRepository.clearPreset(slot) },
-                    onSelectMedia = { id -> FramingRepository.selectMediaItem(context, id) },
+                    onSelectMedia = { id ->
+                        if (FramingRepository.selectMediaItem(context, id)) FramingRepository.setUsbLive(false)
+                    },
                     onDeleteMedia = { id -> FramingRepository.deleteMediaItem(context, id) },
                     onAddMedia = launchPicker,
                     onAddToPlaylist = { id -> FramingRepository.addToPlaylist(id) },

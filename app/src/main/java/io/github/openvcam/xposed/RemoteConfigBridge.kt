@@ -61,10 +61,14 @@ object RemoteConfigBridge {
         }
     }
 
+    fun isUsbLive(): Boolean = remotePrefs?.getBoolean(FramingRepository.KEY_USB_LIVE, false) == true
+
     fun isActive(): Boolean {
         remotePrefs?.let { refreshStateFrom(it) }
         val st = currentState
-        if (!st.enabled || st.imageVersion <= 0L) return false
+        if (!st.enabled) return false
+        if (!isUsbLive() && st.imageVersion <= 0L) return false
+        if (isUsbLive()) return StreamClient.isActive()
         return st.mediaType == MediaType.VIDEO || getActiveBitmap() != null
     }
 

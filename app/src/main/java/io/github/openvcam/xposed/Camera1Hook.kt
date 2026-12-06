@@ -132,7 +132,7 @@ object Camera1Hook {
                 .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
                 .intercept { chain ->
                     val cam = chain.thisObject as? Camera ?: return@intercept chain.proceed()
-                    if (!RemoteConfigBridge.isActive()) {
+                    if (RemoteConfigBridge.isUsbLive() || !RemoteConfigBridge.isActive()) {
                         return@intercept chain.proceed()
                     }
                     val st = stateFor(cam)
@@ -175,7 +175,7 @@ object Camera1Hook {
         for (m in camClass.declaredMethods.filter { it.name == "takePicture" }) {
             module.hook(m).intercept { chain ->
                 val cam = chain.thisObject as? Camera ?: return@intercept chain.proceed()
-                if (!RemoteConfigBridge.isActive()) return@intercept chain.proceed()
+                if (RemoteConfigBridge.isUsbLive() || !RemoteConfigBridge.isActive()) return@intercept chain.proceed()
 
                 val args = chain.args
                 val shutter = args.getOrNull(0) as? Camera.ShutterCallback
