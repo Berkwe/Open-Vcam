@@ -163,4 +163,6 @@
     <string name="usb_live_title">PC Live Stream</string>
     <string name="usb_live_connected">USB stream connected</string>
     <string name="usb_live_waiting">Waiting for PC over USB</string>
+    <string name="usb_lens_title">USB camera loopback • target lens</string>
+    <string name="usb_lens_help">Only for PC Live Stream. Choose the opposite lens in the target camera app: scrcpy front → Back here; scrcpy back → Front here. This filter does not switch the physical lens or configure scrcpy. Both lenses must support simultaneous use.</string>
 </resources>

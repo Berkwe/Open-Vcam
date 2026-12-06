@@ -169,6 +169,7 @@ object FramingRepository {
             val app = context.applicationContext
             appContext = app
             val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            _usbTargetLens.value = CameraLensFilter.fromName(prefs.getString(KEY_USB_TARGET_LENS, null))
             val savedPath = prefs.getString(KEY_IMAGE_PATH, null)
             val validPath = savedPath?.takeIf { File(it).isFile }
 
@@ -700,6 +701,17 @@ object FramingRepository {
         playlistRunnable = null
     }
 
+    const val KEY_USB_TARGET_LENS = "usb_target_lens"
+    private val _usbTargetLens = MutableStateFlow(CameraLensFilter.ALL)
+    val usbTargetLens = _usbTargetLens.asStateFlow()
+
+    fun setUsbTargetLens(lens: CameraLensFilter) {
+        _usbTargetLens.value = lens
+        appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)?.edit()
+            ?.putString(KEY_USB_TARGET_LENS, lens.name)?.apply()
+        scheduleFramingPublish()
+    }
+
     const val KEY_USB_LIVE = "usb_live"
     private val _usbLive = MutableStateFlow(false)
     val usbLive = _usbLive.asStateFlow()
@@ -811,6 +823,7 @@ object FramingRepository {
             val remotePrefs: SharedPreferences = service.getRemotePreferences(REMOTE_PREFS_GROUP)
             remotePrefs.edit()
                 .putBoolean(KEY_USB_LIVE, _usbLive.value)
+                .putString(KEY_USB_TARGET_LENS, _usbTargetLens.value.name)
                 .putBoolean(KEY_ENABLED, state.enabled)
                 .putLong(KEY_IMAGE_VERSION, state.imageVersion)
                 .putString(KEY_ASPECT, state.aspectRatio.name)

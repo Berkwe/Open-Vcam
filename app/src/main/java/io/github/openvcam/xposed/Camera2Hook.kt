@@ -217,15 +217,16 @@ object Camera2Hook {
     }
 
     private fun shouldHookDevice(device: Any): Boolean {
-        val filter = RemoteConfigBridge.currentState.lensFilter
+        val usbLive = RemoteConfigBridge.isUsbLive()
+        val filter = if (usbLive) RemoteConfigBridge.usbTargetLens() else RemoteConfigBridge.currentState.lensFilter
         if (filter == CameraLensFilter.ALL) return true
-        val cameraId = (device as? CameraDevice)?.id ?: return true
+        val cameraId = (device as? CameraDevice)?.id ?: return !usbLive
         val facing = runCatching {
             val at = Class.forName("android.app.ActivityThread")
-            val app = at.getMethod("currentApplication").invoke(null) as? Application ?: return true
-            val cm = app.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return true
+            val app = at.getMethod("currentApplication").invoke(null) as? Application ?: return !usbLive
+            val cm = app.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return !usbLive
             cm.getCameraCharacteristics(cameraId).get(CameraCharacteristics.LENS_FACING)
-        }.getOrNull() ?: return true
+        }.getOrNull() ?: return !usbLive
         return when (filter) {
             CameraLensFilter.ALL -> true
             CameraLensFilter.BACK -> facing == CameraCharacteristics.LENS_FACING_BACK

@@ -63,6 +63,10 @@ object RemoteConfigBridge {
 
     fun isUsbLive(): Boolean = remotePrefs?.getBoolean(FramingRepository.KEY_USB_LIVE, false) == true
 
+    fun usbTargetLens(): CameraLensFilter = CameraLensFilter.fromName(
+        remotePrefs?.getString(FramingRepository.KEY_USB_TARGET_LENS, null)
+    )
+
     fun isActive(): Boolean {
         remotePrefs?.let { refreshStateFrom(it) }
         val st = currentState
