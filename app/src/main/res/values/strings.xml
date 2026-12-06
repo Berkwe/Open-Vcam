@@ -163,6 +163,9 @@
     <string name="usb_live_title">PC Live Stream</string>
     <string name="usb_live_connected">USB stream connected</string>
     <string name="usb_live_waiting">Waiting for PC over USB</string>
-    <string name="usb_lens_title">USB camera loopback • target lens</string>
-    <string name="usb_lens_help">Only for PC Live Stream. Choose the opposite lens in the target camera app: scrcpy front → Back here; scrcpy back → Front here. This filter does not switch the physical lens or configure scrcpy. Both lenses must support simultaneous use.</string>
+    <string name="usb_lens_title">Hybrid camera (front + rear)</string>
+    <string name="usb_lens_help">Send one phone lens to your PC while a camera app uses the other lens to show the returned feed. Useful when processing video on the PC and sending it back to the same phone. Select the opposite lens below and in the camera app. This does not switch lenses automatically; your device must support both at once.</string>
+    <string name="section_experimental">Experimental features</string>
+    <string name="usb_lens_choice">Target app lens</string>
+    <string name="usb_lens_done">Done</string>
 </resources>

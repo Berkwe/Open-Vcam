@@ -55,6 +55,7 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -74,6 +75,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
@@ -81,6 +83,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -1123,29 +1126,6 @@ fun SettingsTab(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.usb_lens_title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.usb_lens_help), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                val lenses = CameraLensFilter.entries
-                lenses.forEachIndexed { index, lens ->
-                    SegmentedButton(
-                        selected = lens == usbTargetLens,
-                        onClick = { onUsbTargetLens(lens) },
-                        shape = SegmentedButtonDefaults.itemShape(index = index, count = lenses.size),
-                        label = { Text(stringResource(when (lens) {
-                            CameraLensFilter.ALL -> R.string.lens_all
-                            CameraLensFilter.BACK -> R.string.lens_back
-                            CameraLensFilter.FRONT -> R.string.lens_front
-                        })) }
-                    )
-                }
-            }
-        }
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
         // Camera Output Section
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
@@ -1474,6 +1454,55 @@ fun SettingsTab(
             }
         }
 
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        ExperimentalCameraSettings(usbTargetLens, onUsbTargetLens)
+
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExperimentalCameraSettings(
+    targetLens: CameraLensFilter,
+    onSelectLens: (CameraLensFilter) -> Unit
+) {
+    var showMenu by rememberSaveable { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.section_experimental), style = MaterialTheme.typography.titleMedium)
+        OutlinedButton(onClick = { showMenu = true }, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.usb_lens_title))
+        }
+    }
+    if (showMenu) {
+        AlertDialog(
+            onDismissRequest = { showMenu = false },
+            title = { Text(stringResource(R.string.usb_lens_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(stringResource(R.string.usb_lens_help))
+                    Text(stringResource(R.string.usb_lens_choice), style = MaterialTheme.typography.labelLarge)
+                    val lenses = CameraLensFilter.entries
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        lenses.forEachIndexed { index, lens ->
+                            SegmentedButton(
+                                selected = lens == targetLens,
+                                onClick = { onSelectLens(lens) },
+                                shape = SegmentedButtonDefaults.itemShape(index = index, count = lenses.size),
+                                label = { Text(stringResource(when (lens) {
+                                    CameraLensFilter.ALL -> R.string.lens_all
+                                    CameraLensFilter.BACK -> R.string.lens_back
+                                    CameraLensFilter.FRONT -> R.string.lens_front
+                                })) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMenu = false }) { Text(stringResource(R.string.usb_lens_done)) }
+            }
+        )
     }
 }
