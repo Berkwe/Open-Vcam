@@ -28,11 +28,9 @@ Open-Vcam is an open-source Android virtual camera and a modern LSPosed / Vector
 4. Force-stop the target app. Before reopening it, choose an image or MP4 in OpenVCam → **Studio** → **Change media** and confirm the main toggle is on.
 5. Adjust framing and open the target app’s camera. Enable the **Floating controller** if wanted. If nothing changes, check module scope, activation, and the lens filter, then force-stop and reopen the target app.
 
-## PC Live Stream (USB, development build)
+## PC Live Stream
 
-The Studio **PC Live Stream** switch receives H.264 from a PC via `adb reverse`. A sender can use a Linux V4L2 device (including `/dev/video20`), X11 capture, or an FFmpeg input. With KDE/GNOME Wayland, capture the chosen window/display in OBS using PipeWire and use its virtual camera as the sender input. The bridge transfers video only.
-
-Connect the phone via USB, authorize ADB, start the sender, then select **PC Live Stream** in Studio. After Studio reports a connection, reopen the scoped Camera2/CameraX app. The target app still opens a physical camera session. The same-phone front/rear hybrid mode is experimental. On the tested Nothing A063, the stock camera cannot open the same rear camera while scrcpy owns it. For the same-phone loop, use opposite lenses: on the Nothing A063, scrcpy and Nothing Camera could open front and rear concurrently with scrcpy at 720p/30 FPS. Under **Settings → Experimental features → Hybrid camera (front + rear)**, choose the lens opened in the target app. This does not switch the lens in that app or in scrcpy.
+[PC Live Stream guide](docs/PC_LIVE_STREAM.md)
 
 ## Download and SHA-256 verification
 

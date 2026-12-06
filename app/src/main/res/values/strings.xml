@@ -168,4 +168,9 @@
     <string name="section_experimental">Experimental features</string>
     <string name="usb_lens_choice">Target app lens</string>
     <string name="usb_lens_done">Done</string>
+    <string name="usb_help_label">PC Live Stream help</string>
+    <string name="usb_help_body">Send video from your PC to OpenVCam over USB. Use it to preview a desktop window, an OBS scene, or a PC-processed video feed in Studio and supported camera apps. It does not carry audio.</string>
+    <string name="usb_help_guide">GitHub guide</string>
+    <string name="usb_help_guide_file">PC_LIVE_STREAM.md</string>
+    <string name="usb_help_browser_error">No browser is available to open the guide.</string>
 </resources>

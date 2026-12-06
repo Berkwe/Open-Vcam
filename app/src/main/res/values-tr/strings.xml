@@ -168,4 +168,9 @@
     <string name="section_experimental">Deneysel özellikler</string>
     <string name="usb_lens_choice">Hedef uygulamanın lensi</string>
     <string name="usb_lens_done">Tamam</string>
+    <string name="usb_help_label">PC Canlı Akış yardımı</string>
+    <string name="usb_help_body">PC’den USB ile OpenVCam’e canlı görüntü gönderir. Bir bilgisayar penceresini, OBS sahnesini veya PC’de işlenen görüntüyü Stüdyo’da ve desteklenen kamera uygulamalarında göstermek için kullan. Ses aktarmaz.</string>
+    <string name="usb_help_guide">GitHub kılavuzu</string>
+    <string name="usb_help_guide_file">PC_LIVE_STREAM_TR.md</string>
+    <string name="usb_help_browser_error">Kılavuzu açacak tarayıcı bulunamadı.</string>
 </resources>
