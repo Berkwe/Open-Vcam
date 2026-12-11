@@ -37,6 +37,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.UUID
 import kotlin.math.roundToInt
+import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -100,6 +101,21 @@ object FramingRepository {
 
     private val _scopedPackages = MutableStateFlow<List<String>>(emptyList())
     val scopedPackages: StateFlow<List<String>> = _scopedPackages.asStateFlow()
+
+    // The libxposed service exposes a scope snapshot, but no listener for Manager edits.
+    // Schedule queries only while the list or stream is in use, off the UI/render threads.
+    private const val SCOPE_REFRESH_MS = 1800L
+    private val scopeExecutor by lazy {
+        Executors.newSingleThreadExecutor { work -> Thread(work, "OpenVCam-Scope").apply { isDaemon = true } }
+    }
+    // Scope scheduling and URI changes are serialized on the main looper.
+    private var scopeActivityVisible = false
+    private var scopeOverlayVisible = false
+    private var scopeReadFor: XposedService? = null
+    private var didClearStatusVisibility = false
+    private val manualStatusVisibility = mutableSetOf<String>()
+    private val grantedStatusVisibility = mutableSetOf<String>()
+    private val scopeRefresh = Runnable { refreshScope() }
 
     private val _onboardingCompleted = MutableStateFlow(true)
     val onboardingCompleted: StateFlow<Boolean> = _onboardingCompleted.asStateFlow()
@@ -246,26 +262,85 @@ object FramingRepository {
         runCatching {
             XposedServiceHelper.registerListener(object : XposedServiceHelper.OnServiceListener {
                 override fun onServiceBind(service: XposedService) {
-                    Log.i(TAG, "XposedService bound: framework=${service.frameworkName} api=${service.apiVersion}")
-                    DiagnosticExporter.record(TAG, "XposedService bound: ${service.frameworkName} api=${service.apiVersion}")
-                    xposedService = service
-                    _xposedActive.value = true
-                    _scopedPackages.value = runCatching { service.scope.sorted() }.getOrDefault(emptyList())
-                    updateUsbVisibility()
-                    scheduleFramingPublish()
+                    mainHandler.post {
+                        if (xposedService !== service) {
+                            Log.i(TAG, "XposedService bound")
+                            DiagnosticExporter.record(TAG, "XposedService bound")
+                            xposedService = service
+                            applyScope(emptyList())
+                            scopeExecutor.execute {
+                                runCatching { "${service.frameworkName} api=${service.apiVersion}" }
+                                    .onSuccess { DiagnosticExporter.record(TAG, "Xposed framework: $it") }
+                            }
+                            _xposedActive.value = true
+                            scheduleFramingPublish()
+                        }
+                        refreshScope()
+                    }
                 }
 
                 override fun onServiceDied(service: XposedService) {
-                    Log.w(TAG, "XposedService died")
-                    DiagnosticExporter.record(TAG, "XposedService died")
-                    xposedService = null
-                    _xposedActive.value = false
-                    _scopedPackages.value = emptyList()
-                    updateUsbVisibility()
+                    mainHandler.post {
+                        if (xposedService !== service) return@post
+                        Log.w(TAG, "XposedService died")
+                        DiagnosticExporter.record(TAG, "XposedService died")
+                        xposedService = null
+                        _xposedActive.value = false
+                        applyScope(emptyList())
+                        mainHandler.removeCallbacks(scopeRefresh)
+                    }
                 }
             })
         }.onFailure {
             Log.w(TAG, "XposedServiceHelper registration failed: ${it.message}")
+        }
+    }
+
+    fun setScopeActivityVisible(visible: Boolean) {
+        scopeActivityVisible = visible
+        if (visible) refreshScope() else scheduleScopePoll()
+    }
+
+    fun setScopeOverlayVisible(visible: Boolean) {
+        scopeOverlayVisible = visible
+        if (visible) refreshScope() else scheduleScopePoll()
+    }
+
+    private fun refreshScope() {
+        mainHandler.removeCallbacks(scopeRefresh)
+        val service = xposedService ?: return
+        if (scopeReadFor === service) return
+        scopeReadFor = service
+        scopeExecutor.execute {
+            val result = runCatching { service.scope.distinct().sorted() }
+            mainHandler.post {
+                if (scopeReadFor !== service) return@post
+                scopeReadFor = null
+                if (xposedService !== service) return@post
+                // If the current scope cannot be verified, don't retain USB access.
+                applyScope(result.getOrDefault(emptyList()))
+                scheduleScopePoll()
+            }
+        }
+    }
+
+    private fun scheduleScopePoll() {
+        mainHandler.removeCallbacks(scopeRefresh)
+        if (xposedService != null && (scopeActivityVisible || scopeOverlayVisible || _usbLive.value)) {
+            mainHandler.postDelayed(scopeRefresh, SCOPE_REFRESH_MS)
+        }
+    }
+
+    private fun applyScope(packages: List<String>) {
+        if (_scopedPackages.value != packages) {
+            _scopedPackages.value = packages
+            manualStatusVisibility.retainAll(packages.toSet())
+            val active = _activeHookPackage.value
+            if (active != null && active !in packages) reportHookHeartbeat(active, false, 0, 0)
+        }
+        if (!didClearStatusVisibility || _usbLive.value || manualStatusVisibility.isNotEmpty() ||
+            grantedStatusVisibility.isNotEmpty()) {
+            updateStatusVisibility()
         }
     }
 
@@ -717,21 +792,45 @@ object FramingRepository {
     val usbLive = _usbLive.asStateFlow()
 
     fun setUsbLive(enabled: Boolean) {
+        if (_usbLive.value == enabled) return
         _usbLive.value = enabled
-        updateUsbVisibility()
+        if (enabled) refreshScope() else {
+            manualStatusVisibility.clear()
+            scheduleScopePoll()
+        }
+        updateStatusVisibility()
         UsbLiveSource.setRunning(enabled)
         scheduleFramingPublish()
     }
 
-    private fun updateUsbVisibility() {
+    /** Package visibility for the existing status channel; not a grant of camera scope. */
+    fun grantScopedStatusVisibility(packageName: String): Boolean {
+        if (packageName !in _scopedPackages.value) return false
+        manualStatusVisibility += packageName
+        updateStatusVisibility()
+        return packageName in grantedStatusVisibility
+    }
+
+    private fun updateStatusVisibility() {
         val context = appContext ?: return
         val uri = VirtualCameraContract.STATUS_VISIBILITY_URI
         val flag = Intent.FLAG_GRANT_READ_URI_PERMISSION
-        context.revokeUriPermission(uri, flag)
-        if (!_usbLive.value) return
-        for (target in _scopedPackages.value) {
+        if (!didClearStatusVisibility) {
+            // The previous process may have left temporary status grants behind.
+            runCatching { context.revokeUriPermission(uri, flag) }
+                .onFailure { Log.w(TAG, "Could not clear previous status grants", it) }
+                .onSuccess { didClearStatusVisibility = true }
+        }
+        val wanted = if (_usbLive.value) _scopedPackages.value.toSet() else manualStatusVisibility
+        for (target in grantedStatusVisibility - wanted) {
+            runCatching { context.revokeUriPermission(target, uri, flag) }
+                .onFailure { Log.w(TAG, "Could not revoke status visibility for $target", it) }
+                .onSuccess { grantedStatusVisibility -= target }
+        }
+        for (target in wanted - grantedStatusVisibility) {
             runCatching { context.grantUriPermission(target, uri, flag) }
-                .onFailure { Log.w(TAG, "Could not make USB stream visible to $target", it) }
+                .onFailure { Log.w(TAG, "Could not grant status visibility to $target", it) }
+                .onSuccess { grantedStatusVisibility += target }
         }
     }
 

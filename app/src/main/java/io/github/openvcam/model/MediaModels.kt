@@ -140,7 +140,7 @@ data class FramingPreset(
                 slot = slot,
                 imagePath = path,
                 aspectRatio = AspectRatioPreset.fromName(obj.optString("aspect", "")),
-                zoom = obj.optDouble("zoom", 1.0).toFloat(),
+                zoom = FramingState.normalizeScale(obj.optDouble("zoom", 1.0).toFloat()),
                 horizontal = obj.optDouble("horizontal", 0.0).toFloat(),
                 vertical = obj.optDouble("vertical", 0.0).toFloat(),
                 rotationDegrees = obj.optDouble("rotation", 0.0).toFloat(),

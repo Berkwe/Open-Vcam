@@ -128,6 +128,7 @@
     <string name="overlay_notif_channel_desc">Active while OpenVCam floating controls are displayed</string>
     <string name="overlay_notif_title">OpenVCam controls active</string>
     <string name="overlay_notif_text">Tap the floating bubble to frame the live feed</string>
+    <string name="overlay_notif_text_windows">Frame the live feed using the floating controls or touchpad</string>
     <string name="overlay_action_stop">Stop</string>
     <string name="overlay_bubble_label">VC</string>
     <string name="overlay_state_on">ON</string>
@@ -139,6 +140,33 @@
     <string name="overlay_hook_reopen_hint">Stream not confirmed</string>
     <string name="overlay_hook_lsposed_off">LSPosed inactive</string>
     <string name="overlay_action_reopen">Open</string>
+    <string name="overlay_reopen_failed">Could not reopen the scoped app.</string>
+    <string name="overlay_expand_controls">Show floating controls</string>
+    <string name="overlay_collapse_controls">Minimize floating controls</string>
+    <string name="overlay_close_controls">Close floating controls</string>
+    <string name="overlay_controls_unavailable">Could not open the controls window.</string>
+    <string name="overlay_drag_window">Drag the title to move this window</string>
+    <string name="overlay_feed_enable">Turn the camera feed on</string>
+    <string name="overlay_feed_disable">Turn the camera feed off</string>
+    <string name="overlay_framing_value">%1$d%% · %2$d°</string>
+    <string name="overlay_section_framing">Framing</string>
+    <string name="overlay_section_playback">Playback</string>
+    <string name="overlay_zoom_out">Zoom out</string>
+    <string name="overlay_zoom_in">Zoom in</string>
+    <string name="overlay_pan_up">Pan up</string>
+    <string name="overlay_pan_down">Pan down</string>
+    <string name="overlay_pan_left">Pan left</string>
+    <string name="overlay_pan_right">Pan right</string>
+    <string name="overlay_preset_hint">Tap to use · Hold to save</string>
+    <string name="overlay_playback_speed">Playback speed: %1$s×</string>
+    <string name="overlay_touchpad_title">Touchpad</string>
+    <string name="overlay_touchpad_open">Open touchpad</string>
+    <string name="overlay_touchpad_close">Close touchpad</string>
+    <string name="overlay_touchpad_unavailable">Could not open the touchpad window.</string>
+    <string name="overlay_touchpad_hint">Drag to pan · Pinch to zoom</string>
+    <string name="overlay_touchpad_hint_twist">Drag to pan · Pinch to zoom · Twist to rotate</string>
+    <string name="overlay_touchpad_twist_on">Enable two-finger rotation</string>
+    <string name="overlay_touchpad_twist_off">Disable two-finger rotation</string>
 
     <!-- Onboarding Tour -->
     <string name="onboarding_skip">Skip</string>

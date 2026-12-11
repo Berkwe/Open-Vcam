@@ -1,6 +1,5 @@
 package io.github.openvcam.overlay
 
-import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -10,31 +9,29 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
-import android.graphics.Color
-import android.graphics.PixelFormat
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
-import android.util.TypedValue
+import android.text.TextUtils
+import android.util.Size
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.GridLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
-import androidx.core.content.ContextCompat
-import androidx.core.graphics.ColorUtils
-import io.github.openvcam.ipc.VirtualCameraContract
+import android.widget.Toast
 import io.github.openvcam.R
 import io.github.openvcam.model.FramingState
 import io.github.openvcam.model.MediaType
+import io.github.openvcam.overlay.OverlayStyle.Tone
 import io.github.openvcam.store.FramingRepository
 import io.github.openvcam.ui.AppLocaleManager
 import io.github.openvcam.ui.MainActivity
@@ -49,50 +46,23 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/**
- * Material You (Monet) themed draggable & collapsible floating control bubble
- * and translucent panel running above camera/QR apps with [WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE].
- */
+/** Hosts the non-focusable control panel and the separate framing touchpad window. */
 class FloatingControlService : Service() {
-
-    private data class MonetPalette(
-        val surfaceBg: Int,
-        val buttonBg: Int,
-        val buttonActiveBg: Int,
-        val primary: Int,
-        val onPrimary: Int,
-        val onSurface: Int,
-        val onSurfaceMuted: Int,
-        val outline: Int,
-        val inactiveBg: Int
-    )
-
     private lateinit var windowManager: WindowManager
-    private lateinit var layoutParams: WindowManager.LayoutParams
-    private lateinit var palette: MonetPalette
-
-    private var rootContainer: FrameLayout? = null
-    private var bubbleView: TextView? = null
-    private var panelView: LinearLayout? = null
-    private var toggleButton: TextView? = null
-    private var statusText: TextView? = null
-    private var alphaButton: TextView? = null
-    private var videoRow: LinearLayout? = null
-    private var playPauseBtn: TextView? = null
-    private var speedBtn: TextView? = null
-    private var freezeBtn: TextView? = null
-    private var playlistRow: LinearLayout? = null
-    private var playlistToggleBtn: TextView? = null
-    private var hookBannerText: TextView? = null
-    private var hookReopenBtn: TextView? = null
-    private val presetButtons = mutableMapOf<Int, TextView>()
-
+    private lateinit var viewContext: Context
+    private lateinit var style: OverlayStyle
+    private val prefs by lazy { getSharedPreferences(OVERLAY_PREFS, Context.MODE_PRIVATE) }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val refitWindows = Runnable {
+        val area = availableSize()
+        controls?.fit(area)
+        touchpad?.fit(area)
+    }
 
-    private var expanded = false
+    private var controls: Controls? = null
+    private var touchpad: Touchpad? = null
     private var alphaIndex = 0
-    private val alphaLevels = floatArrayOf(0.96f, 0.74f, 0.50f)
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLocaleManager.wrapContext(newBase))
@@ -103,842 +73,625 @@ class FloatingControlService : Service() {
     override fun onCreate() {
         super.onCreate()
         FramingRepository.ensureInitialized(this)
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        palette = resolveMonetPalette()
+        val windowContext = overlayContext()
+        windowManager = windowContext.getSystemService(WindowManager::class.java)!!
+        viewContext = AppLocaleManager.wrapContext(windowContext)
+        style = OverlayStyle(viewContext)
+        alphaIndex = prefs.getInt(KEY_ALPHA_IDX, 0).coerceIn(ALPHA_LEVELS.indices)
         startForegroundCompat()
+        observeRepository()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun overlayContext(): Context {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return this
+        val display = (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay
+        return createDisplayContext(display).createWindowContext(
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            ACTION_EXPAND -> {
-                if (rootContainer == null) attachOverlayIfPermitted()
-                setExpanded(true)
-            }
-            ACTION_COLLAPSE -> {
-                if (rootContainer == null) attachOverlayIfPermitted()
-                setExpanded(false)
-            }
-            else -> {
-                if (!attachOverlayIfPermitted()) {
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
-            }
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val expand = when (intent?.action) {
+            ACTION_EXPAND -> true
+            ACTION_COLLAPSE -> false
+            else -> null
+        }
+        if (!showControls(expand) && touchpad == null) {
+            stopSelf()
+            return START_NOT_STICKY
         }
         return START_STICKY
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        scheduleRefit()
     }
 
     override fun onDestroy() {
         serviceScope.cancel()
         mainHandler.removeCallbacksAndMessages(null)
-        rootContainer?.let { view ->
-            runCatching { windowManager.removeView(view) }
-        }
-        rootContainer = null
+        touchpad?.window?.dismiss()
+        controls?.window?.dismiss()
+        touchpad = null
+        controls = null
+        FramingRepository.setScopeOverlayVisible(false)
         _isRunning.value = false
         super.onDestroy()
     }
 
-    private fun resolveMonetPalette(): MonetPalette {
-        val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (isDark) {
-                val primary = ContextCompat.getColor(this, android.R.color.system_accent1_200)
-                val onPrimary = ContextCompat.getColor(this, android.R.color.system_accent1_800)
-                val primaryContainer = ContextCompat.getColor(this, android.R.color.system_accent1_700)
-                val surface = ContextCompat.getColor(this, android.R.color.system_neutral1_900)
-                val surfaceHigh = ContextCompat.getColor(this, android.R.color.system_neutral1_800)
-                val onSurface = ContextCompat.getColor(this, android.R.color.system_neutral1_100)
-                val muted = ContextCompat.getColor(this, android.R.color.system_neutral2_300)
-                val outline = ContextCompat.getColor(this, android.R.color.system_neutral2_700)
-                MonetPalette(
-                    surfaceBg = ColorUtils.setAlphaComponent(surface, 236),
-                    buttonBg = surfaceHigh,
-                    buttonActiveBg = primaryContainer,
-                    primary = primary,
-                    onPrimary = onPrimary,
-                    onSurface = onSurface,
-                    onSurfaceMuted = muted,
-                    outline = outline,
-                    inactiveBg = ColorUtils.setAlphaComponent(surfaceHigh, 190)
-                )
-            } else {
-                val primary = ContextCompat.getColor(this, android.R.color.system_accent1_600)
-                val onPrimary = Color.WHITE
-                val primaryContainer = ContextCompat.getColor(this, android.R.color.system_accent1_100)
-                val surface = ContextCompat.getColor(this, android.R.color.system_neutral1_50)
-                val surfaceHigh = ContextCompat.getColor(this, android.R.color.system_neutral1_100)
-                val onSurface = ContextCompat.getColor(this, android.R.color.system_neutral1_900)
-                val muted = ContextCompat.getColor(this, android.R.color.system_neutral2_600)
-                val outline = ContextCompat.getColor(this, android.R.color.system_neutral2_200)
-                MonetPalette(
-                    surfaceBg = ColorUtils.setAlphaComponent(surface, 240),
-                    buttonBg = surfaceHigh,
-                    buttonActiveBg = primaryContainer,
-                    primary = primary,
-                    onPrimary = onPrimary,
-                    onSurface = onSurface,
-                    onSurfaceMuted = muted,
-                    outline = outline,
-                    inactiveBg = ColorUtils.setAlphaComponent(surfaceHigh, 200)
-                )
-            }
-        } else {
-            MonetPalette(
-                surfaceBg = 0xEC111827.toInt(),
-                buttonBg = 0xFF1E293B.toInt(),
-                buttonActiveBg = 0xFF004D66.toInt(),
-                primary = 0xFF7DD3FC.toInt(),
-                onPrimary = 0xFF003547.toInt(),
-                onSurface = 0xFFF1F5F9.toInt(),
-                onSurfaceMuted = 0xFF94A3B8.toInt(),
-                outline = 0xFF334155.toInt(),
-                inactiveBg = 0xFF334155.toInt()
-            )
-        }
-    }
-
     private fun startForegroundCompat() {
-        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        val manager = getSystemService(NotificationManager::class.java)!!
         val channel = NotificationChannel(
-            CHANNEL_ID,
-            getString(R.string.overlay_notif_channel_name),
-            NotificationManager.IMPORTANCE_LOW
+            CHANNEL_ID, getString(R.string.overlay_notif_channel_name), NotificationManager.IMPORTANCE_LOW
         ).apply {
             description = getString(R.string.overlay_notif_channel_desc)
             setShowBadge(false)
         }
-        nm.createNotificationChannel(channel)
-
+        manager.createNotificationChannel(channel)
         val openIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val stopIntent = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, FloatingControlService::class.java).setAction(ACTION_STOP),
+            this, 1, Intent(this, FloatingControlService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle(getString(R.string.overlay_notif_title))
-            .setContentText(getString(R.string.overlay_notif_text))
+            .setContentText(getString(R.string.overlay_notif_text_windows))
             .setContentIntent(openIntent)
             .addAction(Notification.Action.Builder(null, getString(R.string.overlay_action_stop), stopIntent).build())
             .setOngoing(true)
             .build()
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIF_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
+            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(NOTIF_ID, notification)
         }
     }
 
-    private fun attachOverlayIfPermitted(): Boolean {
+    private fun showControls(expand: Boolean? = null): Boolean {
+        controls?.let {
+            if (expand != null) it.setExpanded(expand)
+            return true
+        }
         if (!Settings.canDrawOverlays(this)) return false
-        if (rootContainer != null) return true
-
-        val prefs = getSharedPreferences(OVERLAY_PREFS, Context.MODE_PRIVATE)
-        val savedX = prefs.getInt(KEY_X, dp(16))
-        val savedY = prefs.getInt(KEY_Y, dp(180))
-        alphaIndex = prefs.getInt(KEY_ALPHA_IDX, 0).coerceIn(0, alphaLevels.lastIndex)
-
-        layoutParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = savedX
-            y = savedY
-        }
-
-        val container = FrameLayout(this)
-        val bubble = buildBubbleView()
-        val panel = buildPanelView()
-        panel.visibility = View.GONE
-
-        container.addView(bubble)
-        container.addView(panel)
-        container.alpha = alphaLevels[alphaIndex]
-
-        rootContainer = container
-        bubbleView = bubble
-        panelView = panel
-
-        windowManager.addView(container, layoutParams)
-        _isRunning.value = true
-
-        serviceScope.launch {
-            var previous: FramingState? = null
-            FramingRepository.state.collect { st ->
-                val old = previous
-                updateUiFromState(st, old)
-                if (st.enabled != old?.enabled || st.imageVersion != old?.imageVersion) updateHookBanner()
-                previous = st
-            }
-        }
-        serviceScope.launch {
-            FramingRepository.presets.collect {
-                updatePresetButtons()
-            }
-        }
-        serviceScope.launch {
-            FramingRepository.activePresetSlot.collect {
-                updatePresetButtons()
-            }
-        }
-        serviceScope.launch {
-            FramingRepository.playlist.collect {
-                updatePlaylistControls()
-            }
-        }
-        serviceScope.launch {
-            FramingRepository.playlistActive.collect {
-                updatePlaylistControls()
-            }
-        }
-        serviceScope.launch {
-            FramingRepository.activeHookPackage.collect {
-                updateHookBanner()
-            }
-        }
-        serviceScope.launch {
-            FramingRepository.activeHookResolution.collect {
-                updateHookBanner()
-            }
-        }
-        serviceScope.launch {
-            FramingRepository.xposedServiceConnected.collect {
-                updateHookBanner()
-            }
+        val next = Controls(newWindow(R.string.app_name, KEY_X, KEY_Y, dp(16), dp(180)))
+        next.setExpanded(expand == true)
+        if (!next.window.show()) return false
+        controls = next
+        next.updateState(FramingRepository.state.value, null)
+        next.updatePresets()
+        next.updatePlaylist()
+        next.updateHookBanner()
+        next.updateTouchpadButton()
+        touchpad?.updateRestoreButton()
+        if (!_isRunning.value) {
+            FramingRepository.setScopeOverlayVisible(true)
+            _isRunning.value = true
         }
         return true
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun buildBubbleView(): TextView {
-        val size = dp(52)
-        return TextView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(size, size)
-            text = getString(R.string.overlay_bubble_label)
-            gravity = Gravity.CENTER
-            setTextColor(palette.onPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(palette.primary)
-                setStroke(dp(1), palette.outline)
-            }
-            elevation = dp(6).toFloat()
-            attachDragListener(this, onClick = { setExpanded(true) })
+    private fun closeControls() {
+        val previous = controls ?: return
+        controls = null
+        previous.window.dismiss()
+        touchpad?.updateRestoreButton() ?: stopSelf()
+    }
+
+    private fun toggleTouchpad() {
+        if (touchpad != null) closeTouchpad() else showTouchpad()
+    }
+
+    private fun showTouchpad() {
+        if (!Settings.canDrawOverlays(this)) {
+            toast(R.string.overlay_touchpad_unavailable)
+            return
+        }
+        val area = availableSize()
+        val origin = initialTouchpadPosition(area)
+        val next = Touchpad(newWindow(R.string.overlay_touchpad_title, KEY_PAD_X, KEY_PAD_Y, origin.first, origin.second))
+        next.fit(area, heightHint = dp(PAD_HEIGHT_DP))
+        if (!next.window.show()) {
+            toast(R.string.overlay_touchpad_unavailable)
+            return
+        }
+        touchpad = next
+        next.updateReadout(FramingRepository.state.value)
+        next.updateRestoreButton()
+        controls?.updateTouchpadButton()
+    }
+
+    private fun closeTouchpad() {
+        val previous = touchpad ?: return
+        touchpad = null
+        previous.window.dismiss()
+        controls?.updateTouchpadButton() ?: stopSelf()
+    }
+
+    private fun initialTouchpadPosition(area: Size): Pair<Int, Int> {
+        val edge = dp(8)
+        val width = dp(PAD_WIDTH_DP)
+        val height = dp(PAD_HEIGHT_DP)
+        val panel = controls?.window ?: return edge to edge
+        val right = panel.windowX + panel.width + edge
+        val left = panel.windowX - width - edge
+        val below = panel.windowY + panel.height + edge
+        return when {
+            right + width + edge <= area.width -> right to panel.windowY
+            left >= edge -> left to panel.windowY
+            panel.windowY >= height + 2 * edge -> panel.windowX to (panel.windowY - height - edge)
+            below + height + edge <= area.height -> panel.windowX to below
+            // If both cannot fit side by side, keep the panel's title bar reachable.
+            area.height - height - edge >= panel.windowY + dp(56) -> panel.windowX to (area.height - height - edge)
+            else -> panel.windowX to edge
         }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun buildPanelView(): LinearLayout {
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(10), dp(12), dp(12))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(24).toFloat()
-                setColor(palette.surfaceBg)
-                setStroke(dp(1), palette.outline)
+    private fun newWindow(title: Int, keyX: String, keyY: String, defaultX: Int, defaultY: Int): OverlayWindow =
+        OverlayWindow(viewContext, windowManager, getString(title), prefs.getInt(keyX, defaultX), prefs.getInt(keyY, defaultY)) { x, y ->
+            prefs.edit().putInt(keyX, x).putInt(keyY, y).apply()
+        }.apply {
+            setOnApplyWindowInsetsListener { _, insets ->
+                scheduleRefit()
+                insets
             }
-            elevation = dp(10).toFloat()
         }
 
-        // Header (draggable handle + opacity + collapse + close)
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(2), dp(8))
-        }
-        val title = TextView(this).apply {
-            text = getString(R.string.app_name)
-            setTextColor(palette.onSurface)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val alphaBtn = makeMiniHeaderButton("α") {
-            alphaIndex = (alphaIndex + 1) % alphaLevels.size
-            rootContainer?.alpha = alphaLevels[alphaIndex]
-            getSharedPreferences(OVERLAY_PREFS, Context.MODE_PRIVATE)
-                .edit().putInt(KEY_ALPHA_IDX, alphaIndex).apply()
-            updateAlphaLabel()
-        }
-        alphaButton = alphaBtn
+    private fun scheduleRefit() {
+        mainHandler.removeCallbacks(refitWindows)
+        mainHandler.post(refitWindows)
+    }
 
-        val collapseBtn = makeMiniHeaderButton("—") { setExpanded(false) }
-        val closeBtn = makeMiniHeaderButton("×") { stopSelf() }
+    private fun availableSize(): Size = OverlayWindow.availableSize(viewContext, windowManager)
 
-        header.addView(title)
-        header.addView(alphaBtn)
-        header.addView(collapseBtn)
-        header.addView(closeBtn)
-        attachDragListener(header, onClick = null)
-        panel.addView(header)
-
-        // Status + ON/OFF pill row
-        val statusRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), 0, dp(2), dp(8))
+    private fun observeRepository() {
+        serviceScope.launch {
+            var previous: FramingState? = null
+            FramingRepository.state.collect { state ->
+                val old = previous
+                controls?.updateState(state, old)
+                if (readoutChanged(state, old)) touchpad?.updateReadout(state)
+                if (state.enabled != old?.enabled) controls?.updateHookBanner()
+                previous = state
+            }
         }
-        val toggle = TextView(this).apply {
-            text = getString(R.string.overlay_state_on)
+        watch(FramingRepository.presets, FramingRepository.activePresetSlot) { controls?.updatePresets() }
+        watch(FramingRepository.playlist, FramingRepository.playlistActive) { controls?.updatePlaylist() }
+        watch(
+            FramingRepository.activeHookPackage, FramingRepository.activeHookResolution,
+            FramingRepository.xposedServiceConnected, FramingRepository.scopedPackages
+        ) { controls?.updateHookBanner() }
+    }
+
+    private fun watch(vararg flows: StateFlow<*>, update: () -> Unit) {
+        flows.forEach { flow -> serviceScope.launch { flow.collect { update() } } }
+    }
+
+    private fun triggerReopenTarget() {
+        val packageName = FramingRepository.scopedPackages.value.singleOrNull() ?: return
+        val opened = runCatching {
+            // Refresh the repository-managed grant even when the target is already visible.
+            if (!FramingRepository.grantScopedStatusVisibility(packageName)) return@runCatching false
+            val launch = packageManager.getLaunchIntentForPackage(packageName) ?: return@runCatching false
+            startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
+        if (!opened) toast(R.string.overlay_reopen_failed)
+    }
+
+    private fun applyTouchpadTransform(panX: Float, panY: Float, zoomFactor: Float, rotation: Float) {
+        FramingRepository.update { state ->
+            state.copy(
+                horizontal = state.horizontal + panX,
+                vertical = state.vertical + panY,
+                zoom = if (zoomFactor != 1f) state.zoomBy(zoomFactor) else state.zoom,
+                rotationDegrees = state.rotationDegrees + (if (state.mirror) -rotation else rotation)
+            )
+        }
+    }
+
+    private inner class Controls(val window: OverlayWindow) {
+        private val bubble = style.button(
+            getString(R.string.overlay_bubble_label), getString(R.string.overlay_expand_controls),
+            size = 16f, radius = 32, tone = Tone.PRIMARY
+        ) { setExpanded(true) }
+        private val card = style.card()
+        private val opacity = style.button("◐", size = 19f) {
+            alphaIndex = (alphaIndex + 1) % ALPHA_LEVELS.size
+            prefs.edit().putInt(KEY_ALPHA_IDX, alphaIndex).apply()
+            updateOpacity()
+        }
+        private val feed = style.button("") {
+            FramingRepository.update(clearPresetHighlight = false) { it.copy(enabled = !it.enabled) }
+        }
+        private val status = style.label(size = 14f, strong = true).apply {
             gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setPadding(dp(14), dp(6), dp(14), dp(6))
-            setOnClickListener {
-                FramingRepository.update(clearPresetHighlight = false) { it.copy(enabled = !it.enabled) }
-            }
+            minHeight = dp(48)
+            background = style.tintBackground()
+            fontFeatureSettings = "tnum"
         }
-        toggleButton = toggle
-
-        val status = TextView(this).apply {
-            text = "100% · 0°"
-            setTextColor(palette.onSurfaceMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(10), 0, 0, 0)
-        }
-        statusText = status
-
-        statusRow.addView(toggle)
-        statusRow.addView(status)
-        panel.addView(statusRow)
-
-        // Smart Hook Status Banner (live target indicator or Reopen helper)
-        val banner = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(5), dp(6), dp(5))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(palette.buttonBg)
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(6)
-            }
-        }
-        val bannerTxt = TextView(this).apply {
-            text = getString(R.string.overlay_hook_reopen_hint)
-            setTextColor(palette.onSurfaceMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        private val hookStatus = style.label(size = 12f).apply {
             maxLines = 2
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            ellipsize = TextUtils.TruncateAt.END
         }
-        val reopenBtn = TextView(this).apply {
-            text = getString(R.string.overlay_action_reopen)
-            gravity = Gravity.CENTER
-            setTextColor(palette.onPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setPadding(dp(8), dp(3), dp(8), dp(3))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(10).toFloat()
-                setColor(palette.primary)
-            }
-            setOnClickListener { triggerReopenTarget() }
-        }
-        hookBannerText = bannerTxt
-        hookReopenBtn = reopenBtn
-        banner.addView(bannerTxt)
-        banner.addView(reopenBtn)
-        panel.addView(banner)
-        updateHookBanner()
-
-        // 3x3 Framing Grid
-        val grid = GridLayout(this).apply {
-            columnCount = 3
-            rowCount = 3
-        }
-        grid.addView(makeControlButton("−", repeat = true) {
-            FramingRepository.update { it.copy(zoom = it.zoom - ZOOM_STEP) }
-        })
-        grid.addView(makeControlButton("↑", repeat = true) {
-            FramingRepository.update { it.copy(vertical = it.vertical - PAN_STEP) }
-        })
-        grid.addView(makeControlButton("+", repeat = true) {
-            FramingRepository.update { it.copy(zoom = it.zoom + ZOOM_STEP) }
-        })
-
-        grid.addView(makeControlButton("←", repeat = true) {
-            FramingRepository.update { it.copy(horizontal = it.horizontal - PAN_STEP) }
-        })
-        grid.addView(makeControlButton("◎", repeat = false) {
-            FramingRepository.resetFraming()
-        })
-        grid.addView(makeControlButton("→", repeat = true) {
-            FramingRepository.update { it.copy(horizontal = it.horizontal + PAN_STEP) }
-        })
-
-        grid.addView(makeControlButton("90°", repeat = false) {
-            FramingRepository.update { it.rotatedBy90() }
-        })
-        grid.addView(makeControlButton("↓", repeat = true) {
-            FramingRepository.update { it.copy(vertical = it.vertical + PAN_STEP) }
-        })
-        grid.addView(makeControlButton("⇆", repeat = false) {
+        private val reopen = style.button(getString(R.string.overlay_action_reopen), size = 13f) { triggerReopenTarget() }
+        private val touchpadButton = style.button(getString(R.string.overlay_touchpad_open), tone = Tone.TONAL) { toggleTouchpad() }
+        private val mirror = icon("⇆", R.string.cd_mirror) {
             FramingRepository.update { it.copy(mirror = !it.mirror) }
-        })
-
-        panel.addView(grid)
-
-        // Preset row: P1..P4
-        val presetRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(6)
-            }
         }
-        presetButtons.clear()
-        for (slot in 1..4) {
-            val pBtn = TextView(this).apply {
-                text = "P$slot"
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply {
-                    if (slot > 1) marginStart = dp(4)
+        private val presets = (1..4).map { slot ->
+            style.button("P$slot", getString(R.string.preset_title, slot)) {
+                if (FramingRepository.presets.value.containsKey(slot)) {
+                    FramingRepository.applyPreset(this@FloatingControlService, slot)
+                } else {
+                    FramingRepository.savePreset(slot)
                 }
-                setOnClickListener {
-                    if (FramingRepository.presets.value.containsKey(slot)) {
-                        FramingRepository.applyPreset(this@FloatingControlService, slot)
-                    } else {
-                        FramingRepository.savePreset(slot)
-                    }
-                }
+            }.apply {
                 setOnLongClickListener {
                     FramingRepository.savePreset(slot)
                     true
                 }
             }
-            presetButtons[slot] = pBtn
-            presetRow.addView(pBtn)
         }
-        panel.addView(presetRow)
-        updatePresetButtons()
-
-        // Video controls row (only visible when MP4 active): -5s, Play/Pause, +5s, Speed, Freeze
-        val vRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(6)
-            }
-        }
-        val seekBack = makeVideoMiniButton("⏪") {
-            FramingRepository.seekVideoBy(-5_000L)
-        }
-        val pp = makeVideoMiniButton("⏸") {
+        private val playPause = icon("▶", R.string.video_play) {
             FramingRepository.update(clearPresetHighlight = false) { it.copy(playing = !it.playing) }
         }
-        val seekFwd = makeVideoMiniButton("⏩") {
-            FramingRepository.seekVideoBy(5_000L)
+        private val speed = style.button("", size = 13f) {
+            FramingRepository.update(clearPresetHighlight = false) { state ->
+                val index = PLAYBACK_SPEEDS.indexOfFirst { abs(it - state.playbackSpeed) < 0.05f }
+                state.copy(playbackSpeed = PLAYBACK_SPEEDS[(index + 1) % PLAYBACK_SPEEDS.size])
+            }
         }
-        val spd = makeVideoMiniButton("1×") {
-            val speeds = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
-            val cur = FramingRepository.state.value.playbackSpeed
-            val idx = speeds.indexOfFirst { abs(it - cur) < 0.05f }
-            val next = speeds[(idx + 1) % speeds.size]
-            FramingRepository.update(clearPresetHighlight = false) { it.copy(playbackSpeed = next) }
-        }
-        val frz = makeVideoMiniButton("❄") {
+        private val freeze = icon("❄", R.string.video_freeze) {
             FramingRepository.update(clearPresetHighlight = false) { it.copy(freezeFrame = !it.freezeFrame) }
         }
-        playPauseBtn = pp
-        speedBtn = spd
-        freezeBtn = frz
-        vRow.addView(seekBack)
-        vRow.addView(pp)
-        vRow.addView(seekFwd)
-        vRow.addView(spd)
-        vRow.addView(frz)
-        videoRow = vRow
-        panel.addView(vRow)
+        private val video = style.row().apply {
+            addWeighted(icon("−5", R.string.cd_seek_back_5s) { FramingRepository.seekVideoBy(-5_000L) })
+            addWeighted(playPause)
+            addWeighted(icon("+5", R.string.cd_seek_forward_5s) { FramingRepository.seekVideoBy(5_000L) })
+            addWeighted(speed, weight = 1.15f)
+            addWeighted(freeze)
+        }
+        private val playlistToggle = style.button("", size = 13f) {
+            FramingRepository.setPlaylistActive(this@FloatingControlService, !FramingRepository.playlistActive.value)
+        }
+        private val playlist = style.row().apply {
+            addWeighted(icon("⏮", R.string.cd_playlist_prev) { FramingRepository.playlistPrev(this@FloatingControlService) })
+            addWeighted(playlistToggle, weight = 2f)
+            addWeighted(icon("⏭", R.string.cd_playlist_next) { FramingRepository.playlistNext(this@FloatingControlService) })
+        }
+        private val playback = sectionLabel(R.string.overlay_section_playback)
+        private var expanded = false
 
-        // Playlist controls row (only visible when playlist is non-empty)
-        val plRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(6)
+        init {
+            val header = style.row().apply {
+                addWeighted(dragTitle(window, R.string.app_name))
+                addHeaderIcon(opacity)
+                addHeaderIcon(icon("−", R.string.overlay_collapse_controls) { setExpanded(false) })
+                addHeaderIcon(icon("×", R.string.overlay_close_controls) { closeControls() })
             }
+            card.addBlock(header)
+            val content = LinearLayout(viewContext).apply {
+                orientation = LinearLayout.VERTICAL
+                addBlock(style.row().apply {
+                    addWeighted(feed)
+                    addWeighted(status, weight = 1.6f)
+                })
+                addBlock(touchpadButton, top = 8)
+                addBlock(style.row().apply {
+                    setPadding(dp(10), dp(3), dp(4), dp(3))
+                    minimumHeight = dp(44)
+                    background = style.tintBackground()
+                    addWeighted(hookStatus)
+                    addView(reopen, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6) })
+                }, top = 6)
+                addBlock(sectionLabel(R.string.overlay_section_framing), top = 12)
+                buildFramingRows(this)
+                addBlock(sectionLabel(R.string.section_quick_presets), top = 12)
+                addBlock(style.row().apply { presets.forEach { addWeighted(it) } }, top = 4)
+                addBlock(style.label(getString(R.string.overlay_preset_hint), 11f), top = 3)
+                addBlock(playback, top = 12)
+                addBlock(video, top = 4)
+                addBlock(playlist, top = 6)
+                addBlock(style.button(getString(R.string.overlay_open_studio)) {
+                    startActivity(Intent(this@FloatingControlService, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                }, top = 10)
+            }
+            card.addBlock(ScrollView(viewContext).apply {
+                overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                addView(content, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }, top = 8)
+
+            window.addView(bubble, FrameLayout.LayoutParams(MATCH_PARENT, dp(BUBBLE_DP)))
+            bubble.elevation = dp(6).toFloat()
+            window.makeDraggable(bubble)
+            window.addView(card, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            updateOpacity()
         }
-        val plPrev = makeVideoMiniButton("⏮") {
-            FramingRepository.playlistPrev(this@FloatingControlService)
-        }
-        val plToggle = makeVideoMiniButton("▶ ${getString(R.string.overlay_playlist_short)}") {
-            FramingRepository.setPlaylistActive(
-                this@FloatingControlService,
-                !FramingRepository.playlistActive.value
+
+        private fun buildFramingRows(content: LinearLayout) {
+            fun row(top: Int, vararg buttons: Button) {
+                content.addBlock(style.row().apply {
+                    layoutDirection = View.LAYOUT_DIRECTION_LTR
+                    buttons.forEach { addWeighted(it) }
+                }, top = top)
+            }
+            row(4,
+                repeatIcon("−", R.string.overlay_zoom_out) { FramingRepository.update { it.copy(zoom = it.zoom - ZOOM_STEP) } },
+                repeatIcon("↑", R.string.overlay_pan_up) { FramingRepository.update { it.copy(vertical = it.vertical - PAN_STEP) } },
+                repeatIcon("+", R.string.overlay_zoom_in) { FramingRepository.update { it.copy(zoom = it.zoom + ZOOM_STEP) } }
+            )
+            row(4,
+                repeatIcon("←", R.string.overlay_pan_left) { FramingRepository.update { it.copy(horizontal = it.horizontal - PAN_STEP) } },
+                icon("◎", R.string.cd_reset_framing) { FramingRepository.resetFraming() },
+                repeatIcon("→", R.string.overlay_pan_right) { FramingRepository.update { it.copy(horizontal = it.horizontal + PAN_STEP) } }
+            )
+            row(4,
+                icon("90°", R.string.cd_rotate_90, size = 15f) { FramingRepository.update { it.rotatedBy90() } },
+                repeatIcon("↓", R.string.overlay_pan_down) { FramingRepository.update { it.copy(vertical = it.vertical + PAN_STEP) } },
+                mirror
             )
         }
-        val plNext = makeVideoMiniButton("⏭") {
-            FramingRepository.playlistNext(this@FloatingControlService)
+
+        fun setExpanded(expand: Boolean) {
+            expanded = expand
+            bubble.visibility = if (expand) View.GONE else View.VISIBLE
+            card.visibility = if (expand) View.VISIBLE else View.GONE
+            fit(availableSize())
         }
-        playlistToggleBtn = plToggle
-        plRow.addView(plPrev)
-        plRow.addView(plToggle)
-        plRow.addView(plNext)
-        playlistRow = plRow
-        panel.addView(plRow)
-        updatePlaylistControls()
 
-        // Footer button
-        val openAppBtn = TextView(this).apply {
-            text = getString(R.string.overlay_open_studio)
-            gravity = Gravity.CENTER
-            setTextColor(palette.primary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(palette.buttonBg)
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(8)
-            }
-            setOnClickListener {
-                startActivity(
-                    Intent(this@FloatingControlService, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                )
-            }
+        fun fit(area: Size) {
+            val width = dp(if (expanded) PANEL_WIDTH_DP else BUBBLE_DP)
+            val limit = dp(if (expanded) PANEL_MAX_HEIGHT_DP else BUBBLE_DP)
+            window.fit(area, width, limit, if (expanded) window.height else limit)
         }
-        panel.addView(openAppBtn)
 
-        updateAlphaLabel()
-        return panel
-    }
-
-    private fun makeVideoMiniButton(label: String, onClick: () -> Unit): TextView {
-        return TextView(this).apply {
-            text = label
-            gravity = Gravity.CENTER
-            setTextColor(palette.onSurface)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply {
-                marginEnd = dp(4)
-            }
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(palette.buttonBg)
-            }
-            setOnClickListener { onClick() }
+        private fun updateOpacity() {
+            window.alpha = ALPHA_LEVELS[alphaIndex]
+            val description = getString(R.string.overlay_opacity_cd, (window.alpha * 100).roundToInt())
+            opacity.contentDescription = description
+            opacity.tooltipText = description
         }
-    }
 
-    private fun makeMiniHeaderButton(label: String, onClick: () -> Unit): TextView {
-        return TextView(this).apply {
-            text = label
-            gravity = Gravity.CENTER
-            setTextColor(palette.onSurfaceMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.DEFAULT_BOLD
-            val sz = dp(30)
-            layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
-                marginStart = dp(4)
-            }
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(palette.buttonBg)
-            }
-            setOnClickListener { onClick() }
+        fun updateTouchpadButton() {
+            val opened = touchpad != null
+            touchpadButton.text = getString(if (opened) R.string.overlay_touchpad_close else R.string.overlay_touchpad_open)
+            paintSelection(touchpadButton, opened, Tone.TONAL)
         }
-    }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun makeControlButton(label: String, repeat: Boolean, action: () -> Unit): TextView {
-        val btn = TextView(this).apply {
-            text = label
-            gravity = Gravity.CENTER
-            setTextColor(palette.onSurface)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            val lp = GridLayout.LayoutParams().apply {
-                width = dp(52)
-                height = dp(44)
-                setMargins(dp(3), dp(3), dp(3), dp(3))
+        fun updateState(state: FramingState, previous: FramingState?) {
+            if (state.enabled != previous?.enabled) {
+                feed.text = getString(if (state.enabled) R.string.overlay_state_on else R.string.overlay_state_off)
+                feed.contentDescription = getString(if (state.enabled) R.string.overlay_feed_disable else R.string.overlay_feed_enable)
+                paintSelection(feed, state.enabled)
+                style.paint(bubble, if (state.enabled) Tone.PRIMARY else Tone.NEUTRAL, radius = 32)
             }
-            layoutParams = lp
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(palette.buttonBg)
+            if (readoutChanged(state, previous)) status.text = framingReadout(state)
+            if (state.mirror != previous?.mirror) paintSelection(mirror, state.mirror)
+            val isVideo = state.mediaType == MediaType.VIDEO
+            if (state.mediaType != previous?.mediaType) {
+                video.visibility = if (isVideo) View.VISIBLE else View.GONE
+                updatePlaybackHeading()
+            }
+            if (!isVideo) return
+            if (state.mediaType != previous?.mediaType || state.playing != previous?.playing) {
+                playPause.text = if (state.playing) "⏸" else "▶"
+                describe(playPause, if (state.playing) R.string.video_pause else R.string.video_play)
+            }
+            if (state.mediaType != previous?.mediaType || state.playbackSpeed != previous?.playbackSpeed) {
+                val label = state.playbackSpeed.toString().removeSuffix(".0")
+                speed.text = "$label×"
+                speed.contentDescription = getString(R.string.overlay_playback_speed, label)
+            }
+            if (state.mediaType != previous?.mediaType || state.freezeFrame != previous?.freezeFrame) {
+                paintSelection(freeze, state.freezeFrame)
             }
         }
 
-        if (!repeat) {
-            btn.setOnClickListener { action() }
-            return btn
-        }
-
-        val repeater = object : Runnable {
-            override fun run() {
-                action()
-                mainHandler.postDelayed(this, REPEAT_INTERVAL_MS)
+        fun updatePresets() {
+            val saved = FramingRepository.presets.value
+            val active = FramingRepository.activePresetSlot.value
+            presets.forEachIndexed { index, button ->
+                val slot = index + 1
+                val hasPreset = saved.containsKey(slot)
+                val description = if (hasPreset) R.string.preset_title else R.string.cd_save_preset
+                button.contentDescription = getString(description, slot)
+                paintSelection(button, slot == active, if (hasPreset) Tone.TONAL else Tone.NEUTRAL)
             }
         }
-        btn.setOnTouchListener { v, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    v.isPressed = true
-                    action()
-                    mainHandler.postDelayed(repeater, REPEAT_INITIAL_DELAY_MS)
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.isPressed = false
-                    mainHandler.removeCallbacks(repeater)
-                    true
-                }
-                else -> false
-            }
-        }
-        return btn
-    }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun attachDragListener(target: View, onClick: (() -> Unit)?) {
-        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
-        var startX = 0
-        var startY = 0
-        var downRawX = 0f
-        var downRawY = 0f
-        var moved = false
-
-        target.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    startX = layoutParams.x
-                    startY = layoutParams.y
-                    downRawX = event.rawX
-                    downRawY = event.rawY
-                    moved = false
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - downRawX).roundToInt()
-                    val dy = (event.rawY - downRawY).roundToInt()
-                    if (!moved && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
-                        moved = true
-                    }
-                    if (moved) {
-                        layoutParams.x = (startX + dx).coerceAtLeast(0)
-                        layoutParams.y = (startY + dy).coerceAtLeast(0)
-                        rootContainer?.let { runCatching { windowManager.updateViewLayout(it, layoutParams) } }
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (moved) {
-                        getSharedPreferences(OVERLAY_PREFS, Context.MODE_PRIVATE).edit()
-                            .putInt(KEY_X, layoutParams.x)
-                            .putInt(KEY_Y, layoutParams.y)
-                            .apply()
-                    } else {
-                        onClick?.invoke()
-                    }
-                    true
-                }
-                else -> false
-            }
-        }
-    }
-
-    private fun setExpanded(expand: Boolean) {
-        expanded = expand
-        bubbleView?.visibility = if (expand) View.GONE else View.VISIBLE
-        panelView?.visibility = if (expand) View.VISIBLE else View.GONE
-        rootContainer?.let { runCatching { windowManager.updateViewLayout(it, layoutParams) } }
-    }
-
-    private fun updateUiFromState(state: FramingState, previous: FramingState?) {
-        val isOn = state.enabled
-        if (isOn != previous?.enabled) {
-            toggleButton?.apply {
-                text = getString(if (isOn) R.string.overlay_state_on else R.string.overlay_state_off)
-                setTextColor(if (isOn) palette.onPrimary else palette.onSurfaceMuted)
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(100).toFloat()
-                    setColor(if (isOn) palette.primary else palette.inactiveBg)
-                }
-            }
-            bubbleView?.apply {
-                setTextColor(if (isOn) palette.onPrimary else palette.onSurfaceMuted)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(if (isOn) palette.primary else palette.inactiveBg)
-                    setStroke(dp(1), palette.outline)
-                }
-            }
-        }
-        val zoomPct = (state.zoom * 100f).roundToInt()
-        val rotInt = state.rotationDegrees.roundToInt() % 360
-        if (previous == null || zoomPct != (previous.zoom * 100f).roundToInt() ||
-            rotInt != previous.rotationDegrees.roundToInt() % 360 || state.mirror != previous.mirror) {
-            val mirrorTag = if (state.mirror) " · ${getString(R.string.badge_mirror_short)}" else ""
-            statusText?.text = "$zoomPct% · $rotInt°$mirrorTag"
-        }
-
-        val isVideo = state.mediaType == MediaType.VIDEO
-        val sourceChanged = state.mediaType != previous?.mediaType
-        if (sourceChanged) videoRow?.visibility = if (isVideo) View.VISIBLE else View.GONE
-        if (isVideo) {
-            if (sourceChanged || state.playing != previous?.playing) playPauseBtn?.text = if (state.playing) "⏸" else "▶"
-            if (sourceChanged || state.playbackSpeed != previous?.playbackSpeed) speedBtn?.text = "${state.playbackSpeed}×"
-            if (sourceChanged || state.freezeFrame != previous?.freezeFrame) freezeBtn?.apply {
-                setTextColor(if (state.freezeFrame) palette.onPrimary else palette.onSurface)
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
-                    setColor(if (state.freezeFrame) palette.primary else palette.buttonBg)
-                }
-            }
-        }
-    }
-
-    private fun updateAlphaLabel() {
-        val pct = (alphaLevels[alphaIndex] * 100f).roundToInt()
-        alphaButton?.contentDescription = getString(R.string.overlay_opacity_cd, pct)
-    }
-
-    private fun updateHookBanner() {
-        val xposedOk = FramingRepository.xposedServiceConnected.value
-        val activePkg = FramingRepository.activeHookPackage.value
-        val res = FramingRepository.activeHookResolution.value
-
-        when {
-            !FramingRepository.state.value.enabled -> {
-                hookBannerText?.text = getString(R.string.status_paused)
-                hookBannerText?.setTextColor(palette.onSurfaceMuted)
-                hookReopenBtn?.visibility = View.GONE
-            }
-            activePkg != null -> {
-                val appLabel = activePkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
-                hookBannerText?.apply {
-                    text = if (res != null) {
-                        getString(R.string.overlay_hook_live_res, appLabel, res)
-                    } else {
-                        getString(R.string.overlay_hook_live, appLabel)
-                    }
-                    setTextColor(palette.primary)
-                }
-                hookReopenBtn?.visibility = View.GONE
-            }
-            !xposedOk -> {
-                hookBannerText?.apply {
-                    text = getString(R.string.overlay_hook_lsposed_off)
-                    setTextColor(palette.onSurfaceMuted)
-                }
-                hookReopenBtn?.visibility = View.GONE
-            }
-            else -> {
-                hookBannerText?.apply {
-                    text = getString(R.string.overlay_hook_reopen_hint)
-                    setTextColor(palette.onSurfaceMuted)
-                }
-                hookReopenBtn?.visibility =
-                    if (FramingRepository.scopedPackages.value.size == 1) View.VISIBLE else View.GONE
-            }
-        }
-    }
-
-    private fun triggerReopenTarget() {
-        val targetPkg = FramingRepository.scopedPackages.value.singleOrNull() ?: return
-        runCatching {
-            val launch = packageManager.getLaunchIntentForPackage(targetPkg)
-            if (launch != null) {
-                // Make the provider visible only to the explicitly opened scoped app.
-                grantUriPermission(targetPkg, VirtualCameraContract.STATUS_VISIBILITY_URI,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivity(launch)
-            }
-        }
-    }
-
-    private fun updatePlaylistControls() {
-        val list = FramingRepository.playlist.value
-        val active = FramingRepository.playlistActive.value
-        playlistRow?.visibility = if (list.isNotEmpty()) View.VISIBLE else View.GONE
-        playlistToggleBtn?.apply {
+        fun updatePlaylist() {
+            val active = FramingRepository.playlistActive.value
+            playlist.visibility = if (FramingRepository.playlist.value.isNotEmpty()) View.VISIBLE else View.GONE
             val tag = getString(R.string.overlay_playlist_short)
-            text = if (active) "⏹ $tag" else "▶ $tag"
-            setTextColor(if (active) palette.onPrimary else palette.onSurface)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(if (active) palette.primary else palette.buttonBg)
-            }
+            playlistToggle.text = if (active) "⏹ $tag" else "▶ $tag"
+            describe(playlistToggle, if (active) R.string.playlist_stop else R.string.playlist_play)
+            paintSelection(playlistToggle, active)
+            updatePlaybackHeading()
         }
-    }
 
-    private fun updatePresetButtons() {
-        val saved = FramingRepository.presets.value
-        val activeSlot = FramingRepository.activePresetSlot.value
-        for ((slot, btn) in presetButtons) {
-            val hasData = saved.containsKey(slot)
-            val isActive = activeSlot == slot
-            btn.setTextColor(
-                when {
-                    isActive -> palette.onPrimary
-                    hasData -> palette.onSurface
-                    else -> palette.onSurfaceMuted
+        private fun updatePlaybackHeading() {
+            playback.visibility = if (video.visibility == View.VISIBLE || playlist.visibility == View.VISIBLE) {
+                View.VISIBLE
+            } else View.GONE
+        }
+
+        fun updateHookBanner() {
+            val enabled = FramingRepository.state.value.enabled
+            val activePackage = FramingRepository.activeHookPackage.value
+            val connected = FramingRepository.xposedServiceConnected.value
+            hookStatus.setTextColor(if (enabled && activePackage != null) style.accentColor else style.mutedColor)
+            hookStatus.text = when {
+                !enabled -> getString(R.string.status_paused)
+                activePackage != null -> {
+                    val appLabel = activePackage.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+                    val resolution = FramingRepository.activeHookResolution.value
+                    if (resolution == null) getString(R.string.overlay_hook_live, appLabel)
+                    else getString(R.string.overlay_hook_live_res, appLabel, resolution)
                 }
-            )
-            btn.background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(
-                    when {
-                        isActive -> palette.primary
-                        hasData -> palette.buttonActiveBg
-                        else -> palette.buttonBg
-                    }
-                )
+                !connected -> getString(R.string.overlay_hook_lsposed_off)
+                else -> getString(R.string.overlay_hook_reopen_hint)
             }
+            reopen.visibility = if (enabled && activePackage == null && connected &&
+                FramingRepository.scopedPackages.value.size == 1
+            ) View.VISIBLE else View.GONE
         }
     }
 
-    private fun dp(value: Int): Int =
-        (value * resources.displayMetrics.density).roundToInt()
+    private inner class Touchpad(val window: OverlayWindow) {
+        private val surface = FramingTouchpadView(viewContext, style.guideColor, ::applyTouchpadTransform).apply {
+            background = style.padBackground()
+            minimumHeight = dp(144)
+            twistEnabled = prefs.getBoolean(KEY_PAD_TWIST, false)
+        }
+        private val status = style.label(size = 15f, strong = true).apply {
+            gravity = Gravity.CENTER
+            fontFeatureSettings = "tnum"
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            background = style.tintBackground()
+        }
+        private val hint = style.label(size = 11f).apply {
+            gravity = Gravity.CENTER
+            maxLines = 3
+            ellipsize = TextUtils.TruncateAt.END
+            background = style.tintBackground()
+        }
+        private val restoreControls = icon("⊞", R.string.overlay_expand_controls) {
+            if (!showControls(expand = true)) toast(R.string.overlay_controls_unavailable)
+        }
+        private val twist = icon("↻", R.string.overlay_touchpad_twist_on) {
+            surface.twistEnabled = !surface.twistEnabled
+            prefs.edit().putBoolean(KEY_PAD_TWIST, surface.twistEnabled).apply()
+            updateTwist()
+        }
+
+        init {
+            val card = style.card()
+            card.addBlock(style.row().apply {
+                addWeighted(dragTitle(window, R.string.overlay_touchpad_title))
+                addHeaderIcon(restoreControls)
+                addHeaderIcon(twist)
+                addHeaderIcon(icon("×", R.string.overlay_touchpad_close) { closeTouchpad() })
+            })
+            surface.addView(status, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+            surface.addView(hint, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
+                setMargins(dp(4), 0, dp(4), dp(4))
+            })
+            card.addBlock(surface, top = 6)
+            window.addView(card, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            updateRestoreButton()
+            updateTwist()
+        }
+
+        fun fit(area: Size, heightHint: Int = window.height) {
+            window.fit(area, dp(PAD_WIDTH_DP), dp(PAD_HEIGHT_DP), heightHint)
+        }
+
+        fun updateReadout(state: FramingState) {
+            status.text = framingReadout(state)
+        }
+
+        fun updateRestoreButton() {
+            restoreControls.visibility = if (controls == null) View.VISIBLE else View.GONE
+        }
+
+        private fun updateTwist() {
+            val enabled = surface.twistEnabled
+            hint.text = getString(if (enabled) R.string.overlay_touchpad_hint_twist else R.string.overlay_touchpad_hint)
+            describe(twist, if (enabled) R.string.overlay_touchpad_twist_off else R.string.overlay_touchpad_twist_on)
+            paintSelection(twist, enabled)
+        }
+    }
+
+    private fun dragTitle(window: OverlayWindow, title: Int): TextView =
+        style.label("⠿  ${getString(title)}", size = 15f, strong = true).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minHeight = dp(48)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            tooltipText = getString(R.string.overlay_drag_window)
+            window.makeDraggable(this)
+        }
+
+    private fun sectionLabel(title: Int): TextView = style.label(getString(title), size = 13f, strong = true)
+
+    private fun icon(text: String, description: Int, size: Float = 19f, action: () -> Unit): Button =
+        style.button(text, size = size, action = action).apply { describe(this, description) }
+
+    private fun describe(button: Button, description: Int) {
+        val value = getString(description)
+        button.contentDescription = value
+        button.tooltipText = value
+    }
+
+    private fun repeatIcon(text: String, description: Int, action: () -> Unit): Button =
+        icon(text, description, action = action).apply {
+            // Keep standard click/accessibility semantics; only a held physical press repeats.
+            tooltipText = null
+            val repeat = object : Runnable {
+                override fun run() {
+                    if (!isAttachedToWindow || !isShown || !isPressed) return
+                    action()
+                    mainHandler.postDelayed(this, REPEAT_INTERVAL_MS)
+                }
+            }
+            setOnLongClickListener {
+                action()
+                if (isPressed) mainHandler.postDelayed(repeat, REPEAT_INTERVAL_MS)
+                true
+            }
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    mainHandler.removeCallbacks(repeat)
+                }
+                false
+            }
+        }
+
+    private fun paintSelection(button: Button, selected: Boolean, normal: Tone = Tone.NEUTRAL) {
+        button.isSelected = selected
+        style.paint(button, if (selected) Tone.PRIMARY else normal)
+    }
+
+    private fun LinearLayout.addBlock(view: View, top: Int = 0) {
+        addView(view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(top) })
+    }
+
+    private fun LinearLayout.addWeighted(view: View, weight: Float = 1f) {
+        val gap = if (childCount == 0) 0 else dp(4)
+        addView(view, LinearLayout.LayoutParams(0, WRAP_CONTENT, weight).apply { marginStart = gap })
+    }
+
+    private fun LinearLayout.addHeaderIcon(button: Button) {
+        addView(button, LinearLayout.LayoutParams(dp(48), WRAP_CONTENT).apply { marginStart = dp(4) })
+    }
+
+    private fun framingReadout(state: FramingState): String {
+        val reading = getString(R.string.overlay_framing_value, zoomPercent(state), rotationDegrees(state))
+        return if (state.mirror) "$reading · ${getString(R.string.badge_mirror_short)}" else reading
+    }
+
+    private fun readoutChanged(state: FramingState, previous: FramingState?): Boolean =
+        previous == null || zoomPercent(state) != zoomPercent(previous) ||
+            rotationDegrees(state) != rotationDegrees(previous) || state.mirror != previous.mirror
+
+    private fun zoomPercent(state: FramingState): Int = (state.zoom * 100).roundToInt()
+
+    private fun rotationDegrees(state: FramingState): Int = state.rotationDegrees.roundToInt() % 360
+
+    private fun toast(message: Int) = Toast.makeText(viewContext, message, Toast.LENGTH_SHORT).show()
+
+    private fun dp(value: Int): Int = style.dp(value)
 
     companion object {
         private const val CHANNEL_ID = "openvcam_floating_controls"
@@ -947,11 +700,19 @@ class FloatingControlService : Service() {
         private const val KEY_X = "x"
         private const val KEY_Y = "y"
         private const val KEY_ALPHA_IDX = "alpha_idx"
-
+        private const val KEY_PAD_X = "touchpad_x"
+        private const val KEY_PAD_Y = "touchpad_y"
+        private const val KEY_PAD_TWIST = "touchpad_twist"
+        private const val BUBBLE_DP = 56
+        private const val PANEL_WIDTH_DP = 304
+        private const val PANEL_MAX_HEIGHT_DP = 620
+        private const val PAD_WIDTH_DP = 256
+        private const val PAD_HEIGHT_DP = 222
         private const val PAN_STEP = 0.04f
         private const val ZOOM_STEP = 0.10f
-        private const val REPEAT_INITIAL_DELAY_MS = 260L
         private const val REPEAT_INTERVAL_MS = 60L
+        private val ALPHA_LEVELS = floatArrayOf(1f, 0.85f, 0.70f)
+        private val PLAYBACK_SPEEDS = floatArrayOf(0.5f, 1f, 1.25f, 1.5f, 2f)
 
         const val ACTION_START = "io.github.openvcam.overlay.START"
         const val ACTION_STOP = "io.github.openvcam.overlay.STOP"
@@ -962,13 +723,11 @@ class FloatingControlService : Service() {
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
         fun start(context: Context) {
-            val intent = Intent(context, FloatingControlService::class.java).setAction(ACTION_START)
-            context.startForegroundService(intent)
+            context.startForegroundService(Intent(context, FloatingControlService::class.java).setAction(ACTION_START))
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, FloatingControlService::class.java).setAction(ACTION_STOP)
-            context.startService(intent)
+            context.startService(Intent(context, FloatingControlService::class.java).setAction(ACTION_STOP))
         }
     }
 }
