@@ -72,19 +72,11 @@ jobs:
           {
             echo '## Türkçe'
             echo '- Açılışta isteğe bağlı güncelleme kontrolü ve Ayarlar’dan manuel kontrol; APK indirmek için GitHub açılır.'
-            echo '- USB/ADB üzerinden PC Canlı Akış ve deneysel ön/arka lens filtresi.'
-            echo '- Yenilenen yüzen kumanda ve bağımsız dokunmatik kadraj paneli.'
-            echo '- %0–300 yakınlaştırma, daha kararlı iki parmak hareketleri ve azaltılan Stüdyo çizim yükü.'
-            echo '- OpenVCam’e geri dönünce LSPosed kapsam listesi otomatik yenilenir.'
             echo
             echo 'GitHub Actions ile bu etiketten üretilen imzalı Android APK. Kurulum ve uyumluluk için README’ye bakın. MP4 sesini Stüdyo’da önizleyebilirsiniz; hedef uygulamaya mikrofon sesi aktarılmaz.'
             echo
             echo '## English'
             echo '- Optional startup update checks and a manual check in Settings; downloads go through GitHub Releases.'
-            echo '- PC Live Stream over USB/ADB and experimental front/rear lens filtering.'
-            echo '- Redesigned floating controller and a separate touchpad for live framing.'
-            echo '- 0–300% zoom, steadier two-finger gestures, and less Studio redraw work.'
-            echo '- The LSPosed scope list refreshes when you return to OpenVCam.'
             echo
             echo 'Signed Android APK built from this tag by GitHub Actions. See the README for setup and compatibility. Studio previews MP4 audio; microphone routing to target apps is not supported.'
             echo

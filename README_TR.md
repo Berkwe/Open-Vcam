@@ -47,7 +47,7 @@ sha256sum -c SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt
 ```
 
-Windows PowerShell: `Get-FileHash -Algorithm SHA256 .\Open-Vcam-v1.1.0.apk` çıktısını ilgili sürümdeki SHA-256 ile karşılaştırın. Dosya adını indirdiğiniz sürüme göre değiştirin. Eşleşmiyorsa APK’yı kurmayın. Daha önce yerel bir debug APK kurduysanız imza farklı olabilir; Android, farklı imzalı güncellemeyi kabul etmez. Kaldırma yerel kütüphaneyi ve ayarları silebilir.
+Windows PowerShell: `Get-FileHash -Algorithm SHA256 .\Open-Vcam-v1.2.0.apk` çıktısını ilgili sürümdeki SHA-256 ile karşılaştırın. Dosya adını indirdiğiniz sürüme göre değiştirin. Eşleşmiyorsa APK’yı kurmayın. Daha önce yerel bir debug APK kurduysanız imza farklı olabilir; Android, farklı imzalı güncellemeyi kabul etmez. Kaldırma yerel kütüphaneyi ve ayarları silebilir.
 
 ## Sorumluluk reddi
 

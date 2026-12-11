@@ -47,7 +47,7 @@ sha256sum -c SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt
 ```
 
-On Windows PowerShell, run `Get-FileHash -Algorithm SHA256 .\Open-Vcam-v1.1.0.apk` and compare the result with the published value. Adjust the filename for your release. Do not install if the hashes differ. A previously installed local debug APK may have a different signing key; Android will not update an app with a differently signed APK. Uninstalling can remove the local library and settings.
+On Windows PowerShell, run `Get-FileHash -Algorithm SHA256 .\Open-Vcam-v1.2.0.apk` and compare the result with the published value. Adjust the filename for your release. Do not install if the hashes differ. A previously installed local debug APK may have a different signing key; Android will not update an app with a differently signed APK. Uninstalling can remove the local library and settings.
 
 ## Disclaimer
 
