@@ -1,6 +1,7 @@
 package io.github.openvcam.ui.screen
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,14 +39,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,14 +58,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.openvcam.R
-import io.github.openvcam.engine.UsbLiveSource
 import io.github.openvcam.diagnostics.DiagnosticExporter
-import io.github.openvcam.model.FramingParameter
-import io.github.openvcam.model.FramingState
+import io.github.openvcam.model.MediaType
 import io.github.openvcam.overlay.FloatingControlService
 import io.github.openvcam.startup.CoreKeepAliveService
 import io.github.openvcam.store.FramingRepository
 import io.github.openvcam.ui.AppLanguage
+import io.github.openvcam.ui.components.select
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 private enum class AppTab(@StringRes val labelRes: Int, val icon: ImageVector) {
@@ -74,6 +75,8 @@ private enum class AppTab(@StringRes val labelRes: Int, val icon: ImageVector) {
     LIBRARY(R.string.tab_library, Icons.Rounded.Collections),
     SETTINGS(R.string.tab_settings, Icons.Rounded.Settings)
 }
+
+private data class PreviewMedia(val path: String?, val version: Long, val type: MediaType)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,7 +88,9 @@ fun FramingScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    val state by FramingRepository.state.collectAsState()
+    val state = FramingRepository.state.collectAsState()
+    val enabled by state.select { it.enabled }
+    val media = state.select { PreviewMedia(it.imagePath, it.imageVersion, it.mediaType) }.value
     val usbTargetLens by FramingRepository.usbTargetLens.collectAsState()
     val usbLive by FramingRepository.usbLive.collectAsState()
     val framingLocks by FramingRepository.framingLocks.collectAsState()
@@ -122,13 +127,15 @@ fun FramingScreen(
     val importError = stringResource(R.string.media_import_error)
     var importing by remember { mutableStateOf(false) }
     var videoAudible by rememberSaveable { mutableStateOf(false) }
-    val videoPath = remember(state.imagePath, state.mediaType, library) {
-        FramingRepository.localVideoPath(state)
+    val videoPath = remember(media, library) {
+        FramingRepository.localVideoPath(FramingRepository.state.value)
     }
-    val activeBitmap by produceState<android.graphics.Bitmap?>(null, state.imagePath, state.imageVersion, usbLive) {
-        value = null
-        if (usbLive) return@produceState
-        value = withContext(Dispatchers.IO) { FramingRepository.getActivePreviewBitmap(context) }
+    val activeBitmap by key(media, usbLive) {
+        produceState<Bitmap?>(null) {
+            if (!usbLive && media.path != null) {
+                value = withContext(Dispatchers.IO) { FramingRepository.getActivePreviewBitmap(context) }
+            }
+        }
     }
 
     val mediaPicker = rememberLauncherForActivityResult(
@@ -196,7 +203,7 @@ fun FramingScreen(
                                     .size(7.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (xposedConnected && state.enabled) {
+                                        if (xposedConnected && enabled) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
                                             MaterialTheme.colorScheme.outline
@@ -207,7 +214,7 @@ fun FramingScreen(
                                 text = stringResource(
                                     when {
                                         !xposedConnected -> R.string.status_lsposed_inactive
-                                        state.enabled -> R.string.status_lsposed_ready
+                                        enabled -> R.string.status_lsposed_ready
                                         else -> R.string.status_paused
                                     }
                                 ),
@@ -229,7 +236,7 @@ fun FramingScreen(
                     }
                     Spacer(Modifier.width(6.dp))
                     Switch(
-                        checked = state.enabled,
+                        checked = enabled,
                         onCheckedChange = { checked ->
                             FramingRepository.update(clearPresetHighlight = false) {
                                 it.copy(enabled = checked)
@@ -264,6 +271,8 @@ fun FramingScreen(
                     state = state,
                     activeBitmap = activeBitmap,
                     videoPath = videoPath.takeUnless { usbLive },
+                    mediaVersion = media.version,
+                    isVideo = media.type == MediaType.VIDEO,
                     usbLive = usbLive,
                     onToggleUsb = { FramingRepository.setUsbLive(!usbLive) },
                     videoAudible = videoAudible,
@@ -274,24 +283,24 @@ fun FramingScreen(
                     onSelectAspect = { preset ->
                         FramingRepository.update { it.copy(aspectRatio = preset) }
                     },
-                    onTransform = { dx, dy, zoomFactor, newRotation, viewSize ->
-                        val bmp = (if (usbLive) UsbLiveSource.currentFrame() else activeBitmap) ?: return@StudioTab
-                        FramingRepository.update { current ->
-                            val nextZoom = if (FramingParameter.ZOOM in framingLocks) current.zoom
-                                else FramingState.normalizeScale(current.zoom * zoomFactor)
-                            val rotated = if (newRotation != null && FramingParameter.ROTATION !in framingLocks) {
-                                current.copy(zoom = nextZoom, rotationDegrees = newRotation)
-                            } else {
-                                current.copy(zoom = nextZoom)
+                    onTransform = { gesture ->
+                        if (FramingRepository.usbLive.value == usbLive) {
+                            FramingRepository.update { current ->
+                                if (!usbLive && current.imageVersion != media.version) current
+                                else current.applyPreviewGesture(
+                                    dxPx = gesture.pan.x,
+                                    dyPx = gesture.pan.y,
+                                    zoomFactor = gesture.zoomFactor,
+                                    rotationDegrees = gesture.rotationDegrees,
+                                    focusX = gesture.focus.x,
+                                    focusY = gesture.focus.y,
+                                    viewW = gesture.viewSize.width.toFloat(),
+                                    viewH = gesture.viewSize.height.toFloat(),
+                                    srcW = gesture.sourceSize.width,
+                                    srcH = gesture.sourceSize.height,
+                                    locks = FramingRepository.framingLocks.value
+                                )
                             }
-                            rotated.applyDragPixels(
-                                dxPx = dx,
-                                dyPx = dy,
-                                viewW = viewSize.width.toFloat(),
-                                viewH = viewSize.height.toFloat(),
-                                srcW = bmp.width,
-                                srcH = bmp.height
-                            )
                         }
                     },
                     onRotate = {
@@ -322,10 +331,9 @@ fun FramingScreen(
                     },
                     onCycleSpeed = {
                         val speeds = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
-                        val idx = speeds.indexOfFirst { abs(it - state.playbackSpeed) < 0.05f }
-                        val next = speeds[(idx + 1) % speeds.size]
-                        FramingRepository.update(clearPresetHighlight = false) {
-                            it.copy(playbackSpeed = next)
+                        FramingRepository.update(clearPresetHighlight = false) { current ->
+                            val idx = speeds.indexOfFirst { abs(it - current.playbackSpeed) < 0.05f }
+                            current.copy(playbackSpeed = speeds[(idx + 1) % speeds.size])
                         }
                     },
                     onToggleFreeze = {
@@ -339,10 +347,10 @@ fun FramingScreen(
 
                 AppTab.LIBRARY -> LibraryTab(
                     library = library,
-                    activePath = state.imagePath,
+                    activePath = media.path,
                     presets = presets,
                     activePresetSlot = activePresetSlot,
-                    hasActiveMedia = state.imagePath != null,
+                    hasActiveMedia = media.path != null,
                     playlist = playlist,
                     playlistActive = playlistActive,
                     playlistLoop = playlistLoop,
@@ -366,7 +374,8 @@ fun FramingScreen(
                 )
 
                 AppTab.SETTINGS -> SettingsTab(
-                    state = state,
+                    lensFilter = state.select { it.lensFilter }.value,
+                    targetFps = state.select { it.targetFps }.value,
                     usbTargetLens = usbTargetLens,
                     onUsbTargetLens = FramingRepository::setUsbTargetLens,
                     canDrawOverlays = canDrawOverlays,

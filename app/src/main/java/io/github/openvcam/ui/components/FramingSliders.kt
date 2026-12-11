@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,7 +37,7 @@ import kotlin.math.roundToInt
 
 @Composable
 fun FramingSliders(
-    state: FramingState,
+    state: State<FramingState>,
     enabled: Boolean,
     locks: Set<FramingParameter>,
     onToggleLock: (FramingParameter) -> Unit,
@@ -47,7 +48,11 @@ fun FramingSliders(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    var wasSnapped by remember { mutableStateOf(FramingState.snapAngle(state.rotationDegrees).second) }
+    val zoom = state.select { it.zoom }
+    val rotation = state.select { it.rotationDegrees }
+    val horizontal = state.select { it.horizontal }
+    val vertical = state.select { it.vertical }
+    var wasSnapped by remember { mutableStateOf(FramingState.snapAngle(rotation.value).second) }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -58,8 +63,8 @@ fun FramingSliders(
             locked = FramingParameter.ZOOM in locks,
             onToggleLock = { onToggleLock(FramingParameter.ZOOM) },
             displayScale = 100f,
-            valueText = "${(state.zoom * 100f).roundToInt()}%",
-            value = state.zoom,
+            unitSuffix = "%",
+            valueState = zoom,
             valueRange = FramingState.MIN_ZOOM..FramingState.MAX_ZOOM,
             enabled = enabled,
             onValueChange = onZoomChange
@@ -70,8 +75,8 @@ fun FramingSliders(
             onToggleLock = { onToggleLock(FramingParameter.ROTATION) },
             displayScale = 1f,
             onExactChange = onRotationChange,
-            valueText = "${state.rotationDegrees.roundToInt() % 360}°",
-            value = state.rotationDegrees,
+            unitSuffix = "°",
+            valueState = rotation,
             valueRange = 0f..360f,
             enabled = enabled,
             onValueChange = { raw ->
@@ -88,8 +93,8 @@ fun FramingSliders(
             locked = FramingParameter.HORIZONTAL in locks,
             onToggleLock = { onToggleLock(FramingParameter.HORIZONTAL) },
             displayScale = 100f,
-            valueText = "${(state.horizontal * 100f).roundToInt()}%",
-            value = state.horizontal,
+            unitSuffix = "%",
+            valueState = horizontal,
             valueRange = -1f..1f,
             enabled = enabled,
             onValueChange = onHorizontalChange
@@ -99,8 +104,8 @@ fun FramingSliders(
             locked = FramingParameter.VERTICAL in locks,
             onToggleLock = { onToggleLock(FramingParameter.VERTICAL) },
             displayScale = 100f,
-            valueText = "${(state.vertical * 100f).roundToInt()}%",
-            value = state.vertical,
+            unitSuffix = "%",
+            valueState = vertical,
             valueRange = -1f..1f,
             enabled = enabled,
             onValueChange = onVerticalChange
@@ -111,8 +116,8 @@ fun FramingSliders(
 @Composable
 private fun CompactLabeledSlider(
     label: String,
-    valueText: String,
-    value: Float,
+    unitSuffix: String,
+    valueState: State<Float>,
     valueRange: ClosedFloatingPointRange<Float>,
     enabled: Boolean,
     locked: Boolean,
@@ -123,9 +128,9 @@ private fun CompactLabeledSlider(
 ) {
     var editing by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
-    val parsed = input.trim().replace(',', '.').toFloatOrNull()?.div(displayScale)
-    val valid = parsed != null && parsed.isFinite() && parsed in valueRange
     if (editing && !locked && enabled) {
+        val parsed = input.trim().replace(',', '.').toFloatOrNull()?.div(displayScale)
+        val valid = parsed != null && parsed.isFinite() && parsed in valueRange
         AlertDialog(
             onDismissRequest = { editing = false },
             title = { Text(label) },
@@ -166,10 +171,13 @@ private fun CompactLabeledSlider(
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(enabled = enabled && !locked, onClick = {
-                    input = java.math.BigDecimal((value * displayScale).toString())
+                    input = java.math.BigDecimal((valueState.value * displayScale).toString())
                         .setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
                     editing = true
-                }) { Text(valueText) }
+                }) {
+                    val scaled = (valueState.value * displayScale).roundToInt()
+                    Text("${if (unitSuffix == "°") scaled % 360 else scaled}$unitSuffix")
+                }
                 IconToggleButton(checked = locked, onCheckedChange = { onToggleLock() }) {
                     Icon(if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                         contentDescription = stringResource(
@@ -178,7 +186,7 @@ private fun CompactLabeledSlider(
             }
         }
         Slider(
-            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+            value = valueState.value.coerceIn(valueRange.start, valueRange.endInclusive),
             onValueChange = onValueChange,
             valueRange = valueRange,
             enabled = enabled && !locked,

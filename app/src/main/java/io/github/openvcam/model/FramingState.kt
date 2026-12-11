@@ -15,16 +15,24 @@ import kotlin.math.sin
 
 enum class FramingParameter { ZOOM, ROTATION, HORIZONTAL, VERTICAL }
 
-/**
- * Immutable framing configuration shared between the Compose UI,
- * the live EGL/YUV renderer, and connected camera clients.
- *
- * - [zoom]: 1.0f (fit/fill base) .. 5.0f (500%)
- * - [horizontal]: -1.0f (far left) .. +1.0f (far right)
- * - [vertical]: -1.0f (far top) .. +1.0f (far bottom)
- * - [rotationDegrees]: free angle in [0f, 360f)
- * - [mirror]: horizontal flip
- */
+internal data class FrameViewport(val left: Float, val top: Float, val width: Float, val height: Float) {
+    val centerX get() = left + width * 0.5f
+    val centerY get() = top + height * 0.5f
+
+    fun toRectF() = RectF(left, top, left + width, top + height)
+}
+
+internal data class FrameGeometry(
+    val viewport: FrameViewport,
+    val scale: Float,
+    val panRangeX: Float,
+    val panRangeY: Float
+) {
+    fun centerX(horizontal: Float) = viewport.centerX + horizontal * panRangeX
+    fun centerY(vertical: Float) = viewport.centerY + vertical * panRangeY
+}
+
+/** Immutable framing configuration shared by Studio, the renderer, and camera clients. */
 data class FramingState(
     val enabled: Boolean = true,
     val imagePath: String? = null,
@@ -50,9 +58,9 @@ data class FramingState(
     val videoAnchorTime: Long = 0L
 ) {
     fun clamped(): FramingState = copy(
-        zoom = zoom.coerceIn(MIN_ZOOM, MAX_ZOOM),
-        horizontal = horizontal.coerceIn(-1f, 1f),
-        vertical = vertical.coerceIn(-1f, 1f),
+        zoom = normalizeScale(zoom),
+        horizontal = normalizePan(horizontal),
+        vertical = normalizePan(vertical),
         rotationDegrees = normalizeRotation(rotationDegrees),
         targetFps = targetFps.coerceIn(10, 60),
         playbackSpeed = playbackSpeed.coerceIn(0.5f, 2.0f),
@@ -60,32 +68,27 @@ data class FramingState(
         seekTargetMs = if (videoDurationMs > 0L) seekTargetMs.coerceIn(0L, videoDurationMs) else seekTargetMs.coerceAtLeast(0L)
     )
 
-    /**
-     * Advances rotation cleanly to the next cardinal 90° multiple (0° -> 90° -> 180° -> 270° -> 0°).
-     */
+    /** Advances to the next cardinal 90° angle. */
     fun rotatedBy90(): FramingState {
         val next = (floor((normalizeRotation(rotationDegrees) + 0.5f) / 90f) + 1f) * 90f
         return copy(rotationDegrees = normalizeRotation(next))
     }
 
-    /**
-     * Computes effective bounding dimensions of [srcW] x [srcH] under [rotationDegrees].
-     * Matches exact swapped dimensions at 90°/270° and transitions smoothly at arbitrary angles.
-     */
-    fun effectiveSourceBounds(srcW: Float, srcH: Float): Pair<Float, Float> {
-        val rad = Math.toRadians(rotationDegrees.toDouble())
-        val c = abs(cos(rad)).toFloat()
-        val s = abs(sin(rad)).toFloat()
-        val effW = max(1f, srcW * c + srcH * s)
-        val effH = max(1f, srcW * s + srcH * c)
-        return effW to effH
+    /** Applies a finger-span change to the rendered scale, so pinching still works at 0%. */
+    fun zoomBy(factor: Float): Float {
+        if (!factor.isFinite() || factor <= 0f || factor == 1f) return normalizeScale(zoom)
+        val scale = (renderZoom(zoom) * factor).coerceIn(DRAW_SCALE_FLOOR, MAX_ZOOM)
+        return if (scale < 1f) (scale - DRAW_SCALE_FLOOR) / (1f - DRAW_SCALE_FLOOR) else scale
     }
 
-    /**
-     * Renders [source] into [targetCanvas] of size [outWidth] x [outHeight]
-     * applying aspect ratio, free rotation, mirror, zoom, and pan consistently
-     * across both the UI preview and virtual camera outputs.
-     */
+    /** Effective bounding dimensions after rotation. */
+    fun effectiveSourceBounds(srcW: Float, srcH: Float): Pair<Float, Float> {
+        val rad = Math.toRadians(normalizeRotation(rotationDegrees).toDouble())
+        val c = abs(cos(rad)).toFloat()
+        val s = abs(sin(rad)).toFloat()
+        return max(1f, srcW * c + srcH * s) to max(1f, srcW * s + srcH * c)
+    }
+
     fun drawToCanvas(
         targetCanvas: Canvas,
         source: Bitmap,
@@ -94,118 +97,132 @@ data class FramingState(
         paint: Paint = DEFAULT_PAINT
     ) {
         if (outWidth <= 0 || outHeight <= 0 || source.isRecycled) return
-
         targetCanvas.drawColor(Color.BLACK)
-
         val srcW = source.width.toFloat()
         val srcH = source.height.toFloat()
-        if (srcW <= 0f || srcH <= 0f) return
-
-        val (effSrcW, effSrcH) = effectiveSourceBounds(srcW, srcH)
-        val targetRect = computeViewportRect(outWidth.toFloat(), outHeight.toFloat(), effSrcW, effSrcH)
+        val frame = geometry(outWidth.toFloat(), outHeight.toFloat(), srcW, srcH)
+        val rect = frame.viewport
 
         targetCanvas.save()
-        targetCanvas.clipRect(targetRect)
-        targetCanvas.drawBitmap(source, sourceMatrix(srcW, srcH, targetRect, effSrcW, effSrcH), paint)
+        targetCanvas.clipRect(rect.left, rect.top, rect.left + rect.width, rect.top + rect.height)
+        targetCanvas.drawBitmap(source, sourceMatrix(srcW, srcH, frame), paint)
         targetCanvas.restore()
     }
 
-    fun sourceMatrix(srcW: Float, srcH: Float, targetRect: RectF, effSrcW: Float, effSrcH: Float): Matrix {
-        // Base scale: center-crop (fill) inside the active framing viewport
-        val baseScale = max(targetRect.width() / effSrcW, targetRect.height() / effSrcH)
-        val totalScale = baseScale * zoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
+    fun sourceMatrix(srcW: Float, srcH: Float, targetRect: RectF, effSrcW: Float, effSrcH: Float): Matrix =
+        sourceMatrix(srcW, srcH, geometryAt(
+            FrameViewport(targetRect.left, targetRect.top, targetRect.width(), targetRect.height()), effSrcW, effSrcH
+        ))
 
-        val scaledW = effSrcW * totalScale
-        val scaledH = effSrcH * totalScale
-
-        // Maximum pan travel in pixels while keeping viewport covered
-        val maxPanX = max(0f, (scaledW - targetRect.width()) * 0.5f)
-        val maxPanY = max(0f, (scaledH - targetRect.height()) * 0.5f)
-
-        // Fallback pan allowance even when zoomed at 1.0 so slider/drag stays responsive
-        val panRangeX = if (maxPanX > 1f) maxPanX else targetRect.width() * 0.35f
-        val panRangeY = if (maxPanY > 1f) maxPanY else targetRect.height() * 0.35f
-
-        val tx = targetRect.centerX() + horizontal.coerceIn(-1f, 1f) * panRangeX
-        val ty = targetRect.centerY() + vertical.coerceIn(-1f, 1f) * panRangeY
-
-        val matrix = Matrix()
-        matrix.postTranslate(-srcW * 0.5f, -srcH * 0.5f)
-        if (rotationDegrees != 0f) {
-            matrix.postRotate(rotationDegrees)
-        }
-        if (mirror) {
-            matrix.postScale(-1f, 1f)
-        }
-        matrix.postScale(totalScale, totalScale)
-        matrix.postTranslate(tx, ty)
-
-        return matrix
+    private fun sourceMatrix(srcW: Float, srcH: Float, frame: FrameGeometry): Matrix = Matrix().apply {
+        postTranslate(-srcW * 0.5f, -srcH * 0.5f)
+        val rotation = normalizeRotation(rotationDegrees)
+        if (rotation != 0f) postRotate(rotation)
+        postScale(if (mirror) -frame.scale else frame.scale, frame.scale)
+        postTranslate(frame.centerX(normalizePan(horizontal)), frame.centerY(normalizePan(vertical)))
     }
 
-    /**
-     * Computes the active output rectangle inside [outW] x [outH] according to [aspectRatio].
-     */
-    fun computeViewportRect(
-        outW: Float,
-        outH: Float,
-        effSrcW: Float,
-        effSrcH: Float
-    ): RectF {
-        val desiredRatio = when (aspectRatio) {
-            AspectRatioPreset.CAMERA_FRAME -> outW / outH
-            AspectRatioPreset.ORIGINAL -> effSrcW / effSrcH
-            else -> aspectRatio.ratio ?: (outW / outH)
-        }
+    /** Active output rectangle inside the output surface according to [aspectRatio]. */
+    fun computeViewportRect(outW: Float, outH: Float, effSrcW: Float, effSrcH: Float): RectF =
+        viewport(outW, outH, effSrcW, effSrcH).toRectF()
+
+    private fun viewport(outW: Float, outH: Float, effSrcW: Float, effSrcH: Float): FrameViewport {
         val outRatio = outW / outH
-        return if (desiredRatio > outRatio) {
-            val h = outW / desiredRatio
-            val top = (outH - h) * 0.5f
-            RectF(0f, top, outW, top + h)
+        val ratio = when (aspectRatio) {
+            AspectRatioPreset.CAMERA_FRAME -> outRatio
+            AspectRatioPreset.ORIGINAL -> effSrcW / effSrcH
+            else -> aspectRatio.ratio ?: outRatio
+        }
+        return if (ratio > outRatio) {
+            val height = outW / ratio
+            FrameViewport(0f, (outH - height) * 0.5f, outW, height)
         } else {
-            val w = outH * desiredRatio
-            val left = (outW - w) * 0.5f
-            RectF(left, 0f, left + w, outH)
+            val width = outH * ratio
+            FrameViewport((outW - width) * 0.5f, 0f, width, outH)
         }
     }
 
+    internal fun geometry(outW: Float, outH: Float, srcW: Float, srcH: Float): FrameGeometry {
+        val (effW, effH) = effectiveSourceBounds(srcW, srcH)
+        return geometryAt(viewport(outW, outH, effW, effH), effW, effH)
+    }
+
+    private fun geometryAt(viewport: FrameViewport, effW: Float, effH: Float): FrameGeometry {
+        val totalScale = max(viewport.width / effW, viewport.height / effH) * renderZoom(zoom)
+        // Always allow a useful amount of pan. The old 1px cutoff jumped from 35% of the
+        // viewport to ~1px of travel near base zoom, so small drags could hit either edge.
+        return FrameGeometry(
+            viewport, totalScale,
+            max(viewport.width * 0.35f, (effW * totalScale - viewport.width) * 0.5f),
+            max(viewport.height * 0.35f, (effH * totalScale - viewport.height) * 0.5f)
+        )
+    }
+
     /**
-     * Computes the pan delta in normalized [-1, 1] units corresponding to a drag
-     * of ([dxPx], [dyPx]) pixels on a preview surface of size ([viewW], [viewH]).
+     * Moves the source point under the previous centroid ([focusX], [focusY]) with the
+     * gesture, even when the crop, zoom, or angle changes. Rotation is an absolute angle.
      */
-    fun applyDragPixels(
-        dxPx: Float,
-        dyPx: Float,
-        viewW: Float,
-        viewH: Float,
-        srcW: Int,
-        srcH: Int
+    fun applyPreviewGesture(
+        dxPx: Float, dyPx: Float, zoomFactor: Float, rotationDegrees: Float?,
+        focusX: Float, focusY: Float, viewW: Float, viewH: Float,
+        srcW: Int, srcH: Int, locks: Set<FramingParameter>
     ): FramingState {
-        if (viewW <= 0f || viewH <= 0f || srcW <= 0 || srcH <= 0) return this
-        val (effSrcW, effSrcH) = effectiveSourceBounds(srcW.toFloat(), srcH.toFloat())
+        if (!viewW.isFinite() || !viewH.isFinite() || viewW <= 0f || viewH <= 0f || srcW <= 0 || srcH <= 0 ||
+            !dxPx.isFinite() || !dyPx.isFinite() || !focusX.isFinite() || !focusY.isFinite()) return this
+        val nextZoom = if (FramingParameter.ZOOM in locks) zoom else zoomBy(zoomFactor)
+        val nextAngle = if (FramingParameter.ROTATION !in locks && rotationDegrees?.isFinite() == true) {
+            normalizeRotation(rotationDegrees)
+        } else this.rotationDegrees
+        val reframing = nextZoom != zoom || nextAngle != this.rotationDegrees
+        if (!reframing && dxPx == 0f && dyPx == 0f) return this
 
-        val rect = computeViewportRect(viewW, viewH, effSrcW, effSrcH)
-        val baseScale = max(rect.width() / effSrcW, rect.height() / effSrcH)
-        val totalScale = baseScale * zoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
-        val maxPanX = max(0f, (effSrcW * totalScale - rect.width()) * 0.5f)
-        val maxPanY = max(0f, (effSrcH * totalScale - rect.height()) * 0.5f)
-        val panRangeX = if (maxPanX > 1f) maxPanX else rect.width() * 0.35f
-        val panRangeY = if (maxPanY > 1f) maxPanY else rect.height() * 0.35f
+        val dimensionsW = srcW.toFloat()
+        val dimensionsH = srcH.toFloat()
+        val before = geometry(viewW, viewH, dimensionsW, dimensionsH)
+        val next = if (reframing) copy(zoom = nextZoom, rotationDegrees = nextAngle) else this
+        val after = if (reframing) next.geometry(viewW, viewH, dimensionsW, dimensionsH) else before
+        val oldCenterX = before.centerX(normalizePan(horizontal))
+        val oldCenterY = before.centerY(normalizePan(vertical))
+        var centerX = oldCenterX + dxPx
+        var centerY = oldCenterY + dyPx
+        if (reframing) {
+            val offsetX = focusX - oldCenterX
+            val offsetY = focusY - oldCenterY
+            val handedness = if (mirror) -1 else 1
+            val theta = Math.toRadians(((nextAngle - this.rotationDegrees) * handedness).toDouble())
+            val c = cos(theta).toFloat()
+            val s = sin(theta).toFloat()
+            val scaleChange = after.scale / before.scale
+            centerX = focusX + dxPx - (c * offsetX - s * offsetY) * scaleChange
+            centerY = focusY + dyPx - (s * offsetX + c * offsetY) * scaleChange
+        }
 
-        val nextH = (horizontal + dxPx / max(panRangeX, 1f)).coerceIn(-1f, 1f)
-        val nextV = (vertical + dyPx / max(panRangeY, 1f)).coerceIn(-1f, 1f)
-        return copy(horizontal = nextH, vertical = nextV)
+        val nextX = if (FramingParameter.HORIZONTAL in locks) horizontal else {
+            normalizePan((centerX - after.viewport.centerX) / after.panRangeX.coerceAtLeast(0.0001f))
+        }
+        val nextY = if (FramingParameter.VERTICAL in locks) vertical else {
+            normalizePan((centerY - after.viewport.centerY) / after.panRangeY.coerceAtLeast(0.0001f))
+        }
+        return next.copy(horizontal = nextX, vertical = nextY)
     }
 
     companion object {
-        const val MIN_ZOOM = 1.0f
-        const val MAX_ZOOM = 5.0f
+        const val MIN_ZOOM = 0f
+        const val MAX_ZOOM = 3f
         const val SNAP_THRESHOLD_DEGREES = 4.5f
+        private const val DRAW_SCALE_FLOOR = 0.10f // At 0% keep a small, recoverable image instead of drawing nothing.
 
         private val CARDINAL_ANGLES = floatArrayOf(0f, 90f, 180f, 270f)
-        private val DEFAULT_PAINT = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val DEFAULT_PAINT by lazy { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
 
-        fun normalizeScale(value: Float): Float = min(MAX_ZOOM, max(MIN_ZOOM, value))
+        fun normalizeScale(value: Float): Float = if (value.isFinite()) value.coerceIn(MIN_ZOOM, MAX_ZOOM) else 1f
+
+        private fun normalizePan(value: Float): Float = if (value.isFinite()) value.coerceIn(-1f, 1f) else 0f
+
+        private fun renderZoom(value: Float): Float {
+            val clamped = normalizeScale(value)
+            return if (clamped < 1f) DRAW_SCALE_FLOOR + (1f - DRAW_SCALE_FLOOR) * clamped else clamped
+        }
 
         fun normalizeRotation(degrees: Float): Float {
             if (!degrees.isFinite()) return 0f
@@ -213,17 +230,11 @@ data class FramingState(
             return if (mod >= 359.95f || mod < 0.05f) 0f else mod
         }
 
-        /**
-         * Snaps [rawDegrees] to the nearest cardinal angle (0°, 90°, 180°, 270°)
-         * if within [threshold] degrees. Returns (angle, didSnap).
-         */
+        /** Returns the nearest cardinal angle when within [threshold], and whether it snapped. */
         fun snapAngle(rawDegrees: Float, threshold: Float = SNAP_THRESHOLD_DEGREES): Pair<Float, Boolean> {
             val norm = normalizeRotation(rawDegrees)
             for (cardinal in CARDINAL_ANGLES) {
-                val dist = angularDistance(norm, cardinal)
-                if (dist <= threshold) {
-                    return cardinal to true
-                }
+                if (angularDistance(norm, cardinal) <= threshold) return cardinal to true
             }
             return norm to false
         }

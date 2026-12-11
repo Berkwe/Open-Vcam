@@ -1,6 +1,7 @@
 package io.github.openvcam.ui
 
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -13,6 +14,32 @@ import io.github.openvcam.ui.screen.OnboardingScreen
 import io.github.openvcam.ui.theme.OpenVCamTheme
 
 class MainActivity : ComponentActivity() {
+
+    override fun onResume() {
+        super.onResume()
+        FramingRepository.setScopeActivityVisible(true)
+        preferSmoothUi()
+    }
+
+    override fun onPause() {
+        FramingRepository.setScopeActivityVisible(false)
+        super.onPause()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun preferSmoothUi() {
+        val screen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay
+        val current = screen?.mode ?: return
+        val preferred = screen.supportedModes.asSequence()
+            .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+            .maxOfOrNull { it.refreshRate } ?: return
+        val attributes = window.attributes
+        if (preferred >= 60f && attributes.preferredRefreshRate != preferred) {
+            // A UI-only hint. Android can override it; it never changes camera or source FPS.
+            attributes.preferredRefreshRate = preferred
+            window.attributes = attributes
+        }
+    }
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLocaleManager.wrapContext(newBase))

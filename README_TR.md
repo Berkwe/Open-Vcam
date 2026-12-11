@@ -12,11 +12,12 @@ Open-Vcam, Android için açık kaynaklı bir sanal kamera ve modern bir LSPosed
 
 ## Özellikler
 
-- **Stüdyo:** Dokunarak kadraj kaydırma, sıkıştırarak yakınlaştırma, serbest döndürme, 90° döndürme, ayna ve en-boy oranı seçenekleri. Yakınlaştırma, açı, yatay ve dikey konum ayrı ayrı kilitlenebilir; değer etiketine dokunarak sayı girilebilir.
+- **Stüdyo:** Dokunarak kadraj kaydırma, iki parmakla yakınlaştırma (%0–300), serbest döndürme, 90° döndürme, ayna ve en-boy oranı seçenekleri. %0’da görüntü en küçük boyutuyla görünür kalır. Yakınlaştırma, açı, yatay ve dikey konum ayrı ayrı kilitlenebilir; değer etiketine dokunarak sayı girilebilir.
+- **PC Canlı Akış:** PC’den USB/ADB üzerinden görüntü alın. Kurulum ve deneysel ön/arka kamera döngüsü için [kılavuza](docs/PC_LIVE_STREAM_TR.md) bakın.
 - **MP4:** Canlı önizleme ve uyumlu kamera uygulamalarına görüntü akışı. Oynat/duraklat, başa sar, zaman çizelgesinde konum seç, ±5 sn, döngü, 0,5×–2× hız ve kare dondurma.
 - **Ses:** “Önizleme sesi”, MP4’ün yerleşik sesini Stüdyo’da çalar. Hedef uygulamanın mikrofon girişine ses aktarılmaz.
 - **Kütüphane:** Görseller ve videolar yerel olarak tutulur. Dört kadraj ön ayarı ve bir oynatma listesi vardır.
-- **Yüzen kumanda:** Hedef uygulamadan ayrılmadan kadrajı, kaynağı ve oynatmayı yönetme; çalıştığında doğrulanmış akış durumu. Ekran üstü gösterim izni isteğe bağlıdır.
+- **Yüzen kumanda:** Hedef uygulamadan ayrılmadan kadrajı ve oynatmayı yönetin. Ayrı dokunmatik paneli açarak canlı kadrajı kaydırın veya iki parmakla yakınlaştırın. Paneli başlığından tutarak taşıyabilirsiniz. Ekran üstü gösterim izni isteğe bağlıdır.
 - **Kamera uyumluluğu:** Camera2, CameraX ve eski Camera1 yolları; desteklenen `ImageAnalysis` ve QR tarayıcıları için YUV çıkışı. Ön/arka kamera filtresi ve hedef FPS ayarı. Uyumluluk uygulamaya, cihaza ve codec’e göre değişebilir.
 - **Tanılama:** İsteğe bağlı çekirdeği açık tutma, açılışta başlatma ve yerel tanılama dışa aktarma.
 
@@ -26,7 +27,7 @@ Open-Vcam, Android için açık kaynaklı bir sanal kamera ve modern bir LSPosed
 2. APK’yı aşağıdaki bağlantıdan indirin, SHA-256 değerini doğrulayın ve kurun.
 3. LSPosed / Vector yöneticisinden **OpenVCam** modülünü açın. Kapsama yalnızca test etmek istediğiniz kamera uygulamalarını ekleyin.
 4. Hedef uygulamayı tamamen kapatın (**Zorla durdur**) ve yeniden açmadan önce OpenVCam → **Stüdyo** → **Medya değiştir** yoluyla bir görsel veya MP4 seçin. OpenVCam’in ana anahtarının açık olduğundan emin olun.
-5. Kadrajı ayarlayın ve hedef uygulamanın kamerasını açın. İsterseniz **Yüzen kumanda** seçeneğini açın. Sorun varsa kapsamı, modül durumunu ve kamera filtresini kontrol edin; hedef uygulamayı tekrar zorla durdurup açın.
+5. Kadrajı ayarlayın ve hedef uygulamanın kamerasını açın. İsterseniz **Yüzen kumanda** seçeneğini açın. Yönetici’den dönünce OpenVCam kapsam listesini yeniler. Kapsamı değiştirirken hedef kamera uygulaması zaten açıksa yalnızca o uygulamayı zorla durdurup yeniden açmanız gerekebilir.
 
 ## PC Canlı Akış
 
@@ -45,7 +46,7 @@ sha256sum -c SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt
 ```
 
-Windows PowerShell: `Get-FileHash -Algorithm SHA256 .\Open-Vcam-v1.0.0.apk` çıktısını ilgili sürümdeki SHA-256 ile karşılaştırın. Dosya adını indirdiğiniz sürüme göre değiştirin. Eşleşmiyorsa APK’yı kurmayın. Daha önce yerel bir debug APK kurduysanız imza farklı olabilir; Android, farklı imzalı güncellemeyi kabul etmez. Kaldırma yerel kütüphaneyi ve ayarları silebilir.
+Windows PowerShell: `Get-FileHash -Algorithm SHA256 .\Open-Vcam-v1.1.0.apk` çıktısını ilgili sürümdeki SHA-256 ile karşılaştırın. Dosya adını indirdiğiniz sürüme göre değiştirin. Eşleşmiyorsa APK’yı kurmayın. Daha önce yerel bir debug APK kurduysanız imza farklı olabilir; Android, farklı imzalı güncellemeyi kabul etmez. Kaldırma yerel kütüphaneyi ve ayarları silebilir.
 
 ## Sorumluluk reddi
 

@@ -12,11 +12,12 @@ Open-Vcam is an open-source Android virtual camera and a modern LSPosed / Vector
 
 ## Features
 
-- **Studio:** Drag to pan, pinch to zoom, rotate freely or in 90° increments, mirror, and select an aspect ratio. Zoom, rotation, horizontal position, and vertical position can be locked independently. Tap a value to enter it precisely.
+- **Studio:** Drag to pan, pinch to zoom (0–300%), rotate freely or in 90° increments, mirror, and select an aspect ratio. At 0%, the image stays visible at its minimum size. Zoom, rotation, horizontal position, and vertical position can be locked independently. Tap a value to enter it precisely.
+- **PC Live Stream:** Receive video from a PC over USB/ADB. See the [guide](docs/PC_LIVE_STREAM.md) for setup and the experimental front/rear camera loop.
 - **MP4:** Live Studio preview and video output for compatible camera apps. Play/pause, restart, timeline seek, ±5-second jumps, loop, 0.5×–2× speed, and freeze frame.
 - **Audio:** “Preview sound” plays the MP4’s embedded audio in Studio. It does not route audio into the target app’s microphone input.
 - **Library:** Images and videos are stored locally. Four framing presets and a playlist are available.
-- **Floating controller:** Adjust framing, source, and playback without leaving the target app. Shows confirmed stream status when available. Overlay permission is optional.
+- **Floating controller:** Adjust framing and playback without leaving the target app. Open the separate touchpad to drag or pinch the live framing; move the panel by its header. Shows confirmed stream status when available. Overlay permission is optional.
 - **Camera compatibility:** Camera2, CameraX, and legacy Camera1 paths; YUV output for supported `ImageAnalysis` clients and QR scanners. Front/back lens filtering and configurable target FPS. Support varies by app, device, and codec.
 - **Diagnostics:** Optional keep-alive, boot start, and local diagnostics export.
 
@@ -26,7 +27,7 @@ Open-Vcam is an open-source Android virtual camera and a modern LSPosed / Vector
 2. Download the APK below, verify its SHA-256, then install it.
 3. Enable **OpenVCam** in LSPosed / Vector Manager. Scope the module only to the camera apps you want to test.
 4. Force-stop the target app. Before reopening it, choose an image or MP4 in OpenVCam → **Studio** → **Change media** and confirm the main toggle is on.
-5. Adjust framing and open the target app’s camera. Enable the **Floating controller** if wanted. If nothing changes, check module scope, activation, and the lens filter, then force-stop and reopen the target app.
+5. Adjust framing and open the target app’s camera. Enable the **Floating controller** if wanted. OpenVCam refreshes its scope list when you return from Manager. If the target camera was already running when you changed scope, you may still need to force-stop and reopen the target app.
 
 ## PC Live Stream
 
@@ -45,7 +46,7 @@ sha256sum -c SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt
 ```
 
-On Windows PowerShell, run `Get-FileHash -Algorithm SHA256 .\Open-Vcam-v1.0.0.apk` and compare the result with the published value. Adjust the filename for your release. Do not install if the hashes differ. A previously installed local debug APK may have a different signing key; Android will not update an app with a differently signed APK. Uninstalling can remove the local library and settings.
+On Windows PowerShell, run `Get-FileHash -Algorithm SHA256 .\Open-Vcam-v1.1.0.apk` and compare the result with the published value. Adjust the filename for your release. Do not install if the hashes differ. A previously installed local debug APK may have a different signing key; Android will not update an app with a differently signed APK. Uninstalling can remove the local library and settings.
 
 ## Disclaimer
 
