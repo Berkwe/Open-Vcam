@@ -20,6 +20,7 @@ Open-Vcam, Android için açık kaynaklı bir sanal kamera ve modern bir LSPosed
 - **Yüzen kumanda:** Hedef uygulamadan ayrılmadan kadrajı ve oynatmayı yönetin. Ayrı dokunmatik paneli açarak canlı kadrajı kaydırın veya iki parmakla yakınlaştırın. Paneli başlığından tutarak taşıyabilirsiniz. Ekran üstü gösterim izni isteğe bağlıdır.
 - **Kamera uyumluluğu:** Camera2, CameraX ve eski Camera1 yolları; desteklenen `ImageAnalysis` ve QR tarayıcıları için YUV çıkışı. Ön/arka kamera filtresi ve hedef FPS ayarı. Uyumluluk uygulamaya, cihaza ve codec’e göre değişebilir.
 - **Tanılama:** İsteğe bağlı çekirdeği açık tutma, açılışta başlatma ve yerel tanılama dışa aktarma.
+- **Güncellemeler:** OpenVCam varsayılan olarak açılışta GitHub sürümlerini kontrol eder. **Ayarlar → Güncellemeler** bölümünden otomatik kontrolü kapatabilir veya elle kontrol edebilirsiniz. Güncelleme varsa indirme için GitHub açılır; OpenVCam kendiliğinden kurulum yapmaz.
 
 ## Kurulum ve kullanım
 

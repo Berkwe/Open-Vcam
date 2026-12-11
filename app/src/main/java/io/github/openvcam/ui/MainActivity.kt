@@ -8,6 +8,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.lifecycleScope
+import io.github.openvcam.ui.components.UpdatePrompt
+import io.github.openvcam.update.ReleaseUpdates
 import io.github.openvcam.store.FramingRepository
 import io.github.openvcam.ui.screen.FramingScreen
 import io.github.openvcam.ui.screen.OnboardingScreen
@@ -49,6 +52,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         FramingRepository.ensureInitialized(this)
         enableEdgeToEdge()
+        val updates = ReleaseUpdates(applicationContext, lifecycleScope)
+        if (savedInstanceState == null) updates.check(manual = false)
         setContent {
             OpenVCamTheme {
                 val onboardingCompleted by FramingRepository.onboardingCompleted.collectAsState()
@@ -58,6 +63,7 @@ class MainActivity : ComponentActivity() {
                     )
                 } else {
                     FramingScreen(
+                        updates = updates,
                         currentLanguage = AppLocaleManager.getCurrentLanguage(this),
                         onSelectLanguage = { lang ->
                             AppLocaleManager.applyLanguage(this, lang)
@@ -67,6 +73,7 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                 }
+                UpdatePrompt(updates)
             }
         }
     }

@@ -65,6 +65,7 @@ import io.github.openvcam.startup.CoreKeepAliveService
 import io.github.openvcam.store.FramingRepository
 import io.github.openvcam.ui.AppLanguage
 import io.github.openvcam.ui.components.select
+import io.github.openvcam.update.ReleaseUpdates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -80,7 +81,8 @@ private data class PreviewMedia(val path: String?, val version: Long, val type: 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FramingScreen(
+internal fun FramingScreen(
+    updates: ReleaseUpdates,
     currentLanguage: AppLanguage,
     onSelectLanguage: (AppLanguage) -> Unit,
     onReplayOnboarding: () -> Unit
@@ -374,6 +376,7 @@ fun FramingScreen(
                 )
 
                 AppTab.SETTINGS -> SettingsTab(
+                    updates = updates,
                     lensFilter = state.select { it.lensFilter }.value,
                     targetFps = state.select { it.targetFps }.value,
                     usbTargetLens = usbTargetLens,
