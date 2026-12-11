@@ -120,6 +120,8 @@ import io.github.openvcam.ui.components.FramingPreviewCanvas
 import io.github.openvcam.ui.components.FramingSliders
 import io.github.openvcam.ui.components.PreviewGesture
 import io.github.openvcam.ui.components.select
+import io.github.openvcam.ui.components.UpdateSettings
+import io.github.openvcam.update.ReleaseUpdates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
@@ -1150,7 +1152,8 @@ private fun MediaGridTile(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsTab(
+internal fun SettingsTab(
+    updates: ReleaseUpdates,
     lensFilter: CameraLensFilter,
     targetFps: Int,
     usbTargetLens: CameraLensFilter,
@@ -1182,6 +1185,9 @@ fun SettingsTab(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
+        UpdateSettings(updates)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
         // Floating Overlay Section
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(

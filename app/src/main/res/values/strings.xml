@@ -201,4 +201,16 @@
     <string name="usb_help_guide">GitHub guide</string>
     <string name="usb_help_guide_file">PC_LIVE_STREAM.md</string>
     <string name="usb_help_browser_error">No browser is available to open the guide.</string>
+
+    <string name="update_title">Updates</string>
+    <string name="update_installed">Installed version: %1$s</string>
+    <string name="update_automatic">Automatically check at startup</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_checking">Checking GitHub…</string>
+    <string name="update_current">OpenVCam is up to date.</string>
+    <string name="update_error">Could not check GitHub. Check your connection and try again.</string>
+    <string name="update_available">Update available: %1$s</string>
+    <string name="update_prompt_body">Open GitHub Releases to see what changed and download the signed APK.</string>
+    <string name="update_open_github">Open GitHub</string>
+    <string name="update_later">Later</string>
 </resources>

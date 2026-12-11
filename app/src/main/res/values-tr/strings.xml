@@ -201,4 +201,16 @@
     <string name="usb_help_guide">GitHub kılavuzu</string>
     <string name="usb_help_guide_file">PC_LIVE_STREAM_TR.md</string>
     <string name="usb_help_browser_error">Kılavuzu açacak tarayıcı bulunamadı.</string>
+
+    <string name="update_title">Güncellemeler</string>
+    <string name="update_installed">Kurulu sürüm: %1$s</string>
+    <string name="update_automatic">Açılışta otomatik kontrol et</string>
+    <string name="update_check">Güncellemeleri kontrol et</string>
+    <string name="update_checking">GitHub kontrol ediliyor…</string>
+    <string name="update_current">OpenVCam güncel.</string>
+    <string name="update_error">GitHub kontrol edilemedi. Bağlantını kontrol edip tekrar dene.</string>
+    <string name="update_available">Güncelleme var: %1$s</string>
+    <string name="update_prompt_body">Değişiklikleri görmek ve imzalı APK’yı indirmek için GitHub sürüm sayfasını aç.</string>
+    <string name="update_open_github">GitHub’ı aç</string>
+    <string name="update_later">Daha sonra</string>
 </resources>

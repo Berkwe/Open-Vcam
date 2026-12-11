@@ -20,6 +20,7 @@ Open-Vcam is an open-source Android virtual camera and a modern LSPosed / Vector
 - **Floating controller:** Adjust framing and playback without leaving the target app. Open the separate touchpad to drag or pinch the live framing; move the panel by its header. Shows confirmed stream status when available. Overlay permission is optional.
 - **Camera compatibility:** Camera2, CameraX, and legacy Camera1 paths; YUV output for supported `ImageAnalysis` clients and QR scanners. Front/back lens filtering and configurable target FPS. Support varies by app, device, and codec.
 - **Diagnostics:** Optional keep-alive, boot start, and local diagnostics export.
+- **Updates:** OpenVCam checks GitHub Releases at startup by default. Under **Settings → Updates**, you can switch off automatic checks or check manually. Available updates open GitHub in your browser; OpenVCam never installs them itself.
 
 ## Installation and usage
 
